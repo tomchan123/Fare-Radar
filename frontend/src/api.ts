@@ -28,6 +28,8 @@ export type Watch = {
 }
 export type Coverage = {
   target_id: number; provider: string; status: string | null; interval_hours: number | null;
+  upstream_fetched_at: string | null; cache_status: string | null; warning: string | null;
+  price_insights: { currency: string; lowest_price?: number; typical_price_range?: [number, number] } | null;
   due_at: string; success_at: string | null; stale: boolean; complete: boolean | null; active_job: number | null;
 }
 export type Segment = {
@@ -35,9 +37,11 @@ export type Segment = {
   operating: string | null; flight_number: string | null; departure_timezone: string; arrival_timezone: string;
 }
 export type Offer = {
-  id: number; price: number; currency: string; seller: string; provider: string;
+  id: number; price: number; currency: string; seller: string | null; provider: string;
   fetched_at: string; stale: boolean; indicative: boolean; segments: Segment[][]; booking_url: string | null;
+  upstream_fetched_at: string | null; cache_status: string;
   attributes: {
+    itinerary_complete?: boolean;
     checked_bags: number | null; refundable: boolean | null; changeable: boolean | null;
     self_transfer: boolean | null; fare_brand: string | null; fees_complete: boolean | null;
   };
@@ -50,7 +54,8 @@ export type History = { id: number; fetched_at: string; price: number | null; st
 export type Job = { id: number; status: string; attempts: number; scheduled_at: string | null; queue_name: string; search_status: string | null; warning?: string | null }
 export type Notification = { id: number; watch_id: number; created_at: string; reasons: string[]; previous: number | null; current: number; currency: string; status: string; attempts: number; error: string | null }
 export type Operations = {
-  providers: { name: string; paused: boolean; available: boolean; demo: boolean; last_success: string | null; last_error: string | null; searches_today: number; circuit_until: string | null; daily_budget: number }[];
+  providers: { name: string; paused: boolean; available: boolean; demo: boolean; last_success: string | null; last_error: string | null; searches_today: number; circuit_until: string | null; daily_budget: number;
+    quota?: { remaining: number; renewal_day: string; scheduled_attempts: number } | null }[];
   disk: { bytes: number; capacity: number; warning: boolean; paused: boolean };
   total_today: number; daily_budget: number;
 }
@@ -105,4 +110,8 @@ export function localDate(value: string | null | undefined, zone = 'Australia/Ad
 
 export function statusLabel(value: string | null | undefined) {
   return (value ?? 'Awaiting search').toLowerCase().replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase())
+}
+
+export function providerName(name: string) {
+  return name === 'google_flights_serpapi' ? 'Google Flights via SerpApi' : name
 }

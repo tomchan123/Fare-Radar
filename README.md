@@ -18,6 +18,10 @@ Make creates local database credentials in `.secrets/` with restricted permissio
 
 The seed adds three watches. The first completed mock search for an exact target quotes 960 major units for one adult. Its second completed search quotes 829. Manual refresh is subject to the same 15-minute cooldown and search budget as other work. Set a target above the first quote to see an alert on the initial collection.
 
+## Google Flights via SerpApi
+
+Run `SERPAPI_FIXTURE=1 make demo` to exercise the SerpApi provider with synthetic HTTP responses in the demo database. The fixture runs without internet access or a key and replaces the built-in mock on this profile. It shows representative carriers including SQ, CX, QF, JQ and MH. A live account is needed to establish actual coverage. [Provider setup and gates](docs/runbook.md#serpapi-live-setup)
+
 ## Develop and verify
 
 Use Python 3.13 with uv, Node 22.23.1, and PostgreSQL 17. Backend verification uses a disposable PostgreSQL database whose name ends with `_test`. The integration suite resets tables between tests.

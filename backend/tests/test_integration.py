@@ -23,7 +23,8 @@ def client():
         database = conn.execute("SELECT current_database() AS name").fetchone()["name"]
         assert database.endswith("_test"), "Use a disposable database named *_test"
         conn.execute("""
-            TRUNCATE users,login_limits,search_targets,itineraries,daily_usage,procrastinate_jobs
+            TRUNCATE users,login_limits,search_targets,itineraries,daily_usage,procrastinate_jobs,
+                serpapi_reservations,serpapi_account_state
             RESTART IDENTITY CASCADE
         """)
         conn.execute("UPDATE providers SET paused=false")
@@ -159,7 +160,8 @@ def test_timeout_keeps_stale_price_and_explicit_denial_pauses(client, monkeypatc
 
     monkeypatch.setattr(MockProvider, "search", denied)
     drain()
-    assert client.get("/api/v1/admin/providers").json()["providers"][0]["paused"]
+    providers = client.get("/api/v1/admin/providers").json()["providers"]
+    assert next(provider for provider in providers if provider["name"] == "mock")["paused"]
     ready_again()
     assert client.post(path + "/refresh").status_code == 409
 
@@ -255,7 +257,7 @@ def test_rate_limit_reserves_a_single_attempt_and_honours_retry_after(client, mo
         assert conn.execute("SELECT sum(searches) AS n FROM daily_usage").fetchone()["n"] == 1
         row = conn.execute("""
             SELECT j.status, j.scheduled_at, ps.circuit_until
-            FROM procrastinate_jobs j CROSS JOIN provider_state ps
+            FROM procrastinate_jobs j JOIN provider_state ps ON ps.provider=j.args->>'provider'
         """).fetchone()
         assert row["status"] == "todo"
         assert row["scheduled_at"] >= row["circuit_until"]
@@ -429,3 +431,107 @@ def test_lost_smtp_ack_retries_with_stable_message_id(client, monkeypatch):
     assert notifications.send_once()
     assert client.get("/api/v1/notifications").json()[0]["status"] == "accepted"
     assert len(message_ids) == 2 and len(set(message_ids)) == 1
+
+
+def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeypatch):
+    from dataclasses import replace
+
+    from app import pipeline, watches
+    from app.providers.serpapi import SerpApiProvider
+    from app.providers.serpapi_quota import NAME
+
+    monkeypatch.setattr(pipeline, "settings", replace(pipeline.settings, serpapi_fixture=True))
+    monkeypatch.setattr(watches, "settings", replace(watches.settings, serpapi_fixture=True))
+    monkeypatch.delitem(pipeline.PROVIDERS, "mock")
+    monkeypatch.setitem(pipeline.PROVIDERS, NAME, SerpApiProvider(fixture=True))
+
+    saved_quote = None
+    original = SerpApiProvider.search
+
+    async def same_quote(self, request, sequence, manual=False):
+        nonlocal saved_quote
+        if saved_quote is None:
+            saved_quote = await original(self, request, sequence, manual=manual)
+        return saved_quote
+
+    monkeypatch.setattr(SerpApiProvider, "search", same_quote)
+    payload = watch_payload()
+    payload["filters"] = {"include_airlines": ["QF", "SQ"], "maximum_stops": 0}
+    watch = create(client, payload)
+    with transaction() as conn:
+        assert conn.execute("SELECT request FROM search_targets").fetchone()["request"][
+            "provider_filters"
+        ] == {
+            "maximum_stops": 0,
+            "include_airlines": ["QF", "SQ"],
+            "exclude_airlines": [],
+        }
+    drain()
+    path = f"/api/v1/watches/{watch['id']}"
+    result = client.get(path + "/offers").json()
+    assert len(result["offers"]) == 2 and result["offers"][0]["provider"] == NAME
+    assert not result["offers"][0]["seller"]
+    assert result["offers"][0]["upstream_fetched_at"]
+    ready_again()
+    assert client.post(path + "/refresh").status_code == 202
+    drain()
+    result = client.get(path + "/offers").json()
+    assert result["coverage"][0]["status"] == "CACHED_RESULT"
+    assert result["offers"][0]["stale"] is False
+    assert [point["price"] for point in client.get(path + "/history").json()] == [96000, None]
+    assert client.get("/api/v1/notifications").json() == []
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 2
+
+
+def test_serpapi_atomic_reservation_and_manual_allowance(client):
+    from app.providers.serpapi_quota import Account, QuotaError, budget_status, reserve
+
+    renewal = today() + timedelta(days=15)
+    with transaction() as conn:
+        conn.execute("TRUNCATE serpapi_reservations,serpapi_account_state RESTART IDENTITY")
+        conn.execute(
+            """
+            INSERT INTO serpapi_reservations (renewal_day,reserved_at,manual,settled)
+            SELECT %s, now()-interval '2 hours',false,true FROM generate_series(1,199)
+        """,
+            (renewal,),
+        )
+    account = Account(renewal, 51, 250, 50)
+
+    def scheduled(_):
+        try:
+            return reserve(account, manual=False)
+        except QuotaError as exc:
+            return exc.status
+
+    with ThreadPoolExecutor(4) as pool:
+        outcomes = list(pool.map(scheduled, range(8)))
+    assert sum(isinstance(result, int) for result in outcomes) == 1
+    assert outcomes.count("SCHEDULED_BUDGET_EXHAUSTED") == 7
+    assert reserve(account, manual=True) > 0
+    with transaction() as conn:
+        assert budget_status(conn)["remaining"] == 49
+        assert budget_status(conn)["scheduled_attempts"] == 200
+        assert (
+            conn.execute("SELECT sum(outbound_requests) AS n FROM daily_usage").fetchone()["n"] == 2
+        )
+    with pytest.raises(QuotaError, match="QUOTA_EXHAUSTED"):
+        reserve(Account(renewal, 1, 250, 50), manual=True)
+
+
+def test_exhausted_serpapi_snapshot_blocks_even_account_lookup(client):
+    from app.providers.serpapi_quota import QuotaError, before_account
+
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO serpapi_account_state (renewal_day, remaining) VALUES (%s, 0)",
+            (today() + timedelta(days=10),),
+        )
+    with pytest.raises(QuotaError, match="QUOTA_EXHAUSTED"):
+        before_account(manual=True)
+    with transaction() as conn:
+        assert (
+            conn.execute("SELECT sum(outbound_requests) AS n FROM daily_usage").fetchone()["n"]
+            is None
+        )

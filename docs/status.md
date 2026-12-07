@@ -2,26 +2,26 @@
 
 ## Current state
 
-FareRadar is a working **demo release** using synthetic fares. Live monitoring requires provider permission and production credentials.
+FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. The SerpApi live adapter is implemented and gated on a reviewed agreement and a configured zero-cost account. It has yet to be tested with a live key.
 
 ## Latest changes
 
-The initial implementation includes the local demo, tests, deployment configuration, and dependency lockfiles. The project now uses Git. `AGENTS.md` defines how agents commit changes, maintain this status file and the decision records, and write tests. For this update, Ruff, five backend unit tests, two frontend tests, and the frontend build passed. PostgreSQL integration tests were skipped for this update because no test database was running.
+Added the SerpApi adapter, source timestamps and cache deduplication, account-verified quota reservations, one optional manual return lookup, and dashboard provenance. Added a fixture mode with synthetic HTTP responses. All 32 Python tests, two frontend tests, Ruff, mypy, and the frontend build passed. An isolated Compose fixture deployment collected Google Flights quotes through the worker and exposed them in watch history.
 
 ## Milestones
 
 | Milestone | Status |
 | --- | --- |
-| Foundation | FastAPI, React, PostgreSQL, two Alembic migrations, owner bootstrap, login/CSRF, private Compose network, pinned image and dependency versions, and GitHub Actions workflow. |
+| Foundation | FastAPI, React, PostgreSQL, three Alembic migrations, owner bootstrap, login/CSRF, private Compose network, pinned image and dependency versions, and GitHub Actions workflow. |
 | Vertical slice | Watches, exact and flexible targets, shared scheduling, mock collection, immutable observations, filtering, history, alerts, leased outbox, and Mailpit. |
-| Live provider proof | Blocked on account-specific production agreement, permitted background monitoring and storage, and authorised integration testing. See the provider matrix. |
+| Live provider proof | SerpApi implemented. Authorised live verification, including monitoring and storage permissions and approved retention enforcement, remains pending. See the provider matrix. |
 | Reliability | Retry-After, transient backoff and circuit state, heartbeat recovery, quota and storage gates, stale coverage, provider controls, and encrypted backup/restore scripts. |
 | Host optimisation | Short ARM development benchmark and resource limits verified. The target Intel laptop, its macOS compatibility, memory pressure, battery/sleep behaviour and sustained load still need on-device validation. |
 | Analytics | Opt-in real-fare empirical forecast computes comparable booking-window pairs, quantiles, probability of a lower fare, and chronological evaluation against persistence. Demo intentionally reports insufficient data. Live cohort validation and scheduled materialisation are pending. |
 
 ## Local verification
 
-- Seventeen Python unit and PostgreSQL integration tests exercise canonicalisation, flexible capacity, strict unknown baggage handling, AUD 960 → 829, duplicate evaluation, concurrent ticks and missed intervals, stale timeouts, explicit denial, Retry-After, stalled collectors before and after commit, a terminated PostgreSQL connection during persistence, outbox retry, lease recovery after a lost SMTP acknowledgement and stable Message-ID, CSRF and ownership, revisions, simulated storage limits, and sparse/chronological forecasting.
+- The Python unit and PostgreSQL integration suites exercise canonicalisation, flexible capacity, strict unknown baggage handling, AUD 960 → 829, duplicate evaluation, concurrent ticks and missed intervals, stale timeouts, explicit denial, Retry-After, stalled collectors before and after commit, a terminated PostgreSQL connection during persistence, outbox retry, lease recovery after a lost SMTP acknowledgement and stable Message-ID, CSRF and ownership, revisions, simulated storage limits, and sparse/chronological forecasting.
 - Vitest and TypeScript/Vite build ran locally. Chrome Playwright covered sign-in, watch creation, collection, chart table, edit, strict filter, pause, deletion, and a synthetic message accepted into Mailpit.
 - An age-encrypted custom PostgreSQL dump restored into a scratch database at Alembic revision `0002_offer_provenance`. The snapshot held three watches, eight observations and ten jobs. It had zero deliverable notifications after reconciliation. A Compose restart preserved three watches and eight observations and returned to readiness. A second restore expired one queued fixture and left zero deliverable messages. The backup tests used temporary local storage.
 - Frontend npm audit and the locked production Python dependency audit reported zero known vulnerabilities. GitHub Actions and the image scan need to run on a GitHub runner.
@@ -41,4 +41,4 @@ This short synthetic benchmark used an Apple silicon Mac and an OrbStack VM with
 
 ## Remaining acceptance work
 
-Validate an approved live source and its price comparability, licensing, outbound quotas and restricted egress. Run a sustained benchmark, reboot and sleep/wake validation on the Intel deployment host. Verify off-device backups and live relay delivery there. Long-lived queue and retention behaviour still need sustained-load verification. Browser acquisition, provider-side query variants, production bounce tracking and scheduled forecast materialisation are deferred.
+Validate an approved live source and its price comparability, licensing, outbound quotas and restricted egress. Run a sustained benchmark, reboot and sleep/wake validation on the Intel deployment host. Verify off-device backups and live relay delivery there. Long-lived queue and retention behaviour still need sustained-load verification. Browser acquisition, live retention rules beyond the reviewed access gate, production bounce tracking and scheduled forecast materialisation are deferred.

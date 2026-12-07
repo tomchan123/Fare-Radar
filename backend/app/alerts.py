@@ -102,7 +102,10 @@ def evaluate_watch(conn, run, watch):
         (
             item
             for item in offers
-            if not item["stale"] and not item["indicative"] and item["attributes"]["fees_complete"]
+            if not item["stale"]
+            and not item["indicative"]
+            and item["attributes"].get("itinerary_complete", True)
+            and item["attributes"]["fees_complete"]
         ),
         None,
     )

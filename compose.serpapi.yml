@@ -1,0 +1,10 @@
+services:
+  worker:
+    networks: [private, web]
+    environment:
+      SERPAPI_KEY_FILE: /run/secrets/serpapi_key
+    secrets: [database_password, serpapi_key]
+
+secrets:
+  serpapi_key:
+    file: ${FARE_SECRETS_DIR:-.secrets}/serpapi_key

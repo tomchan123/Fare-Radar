@@ -55,6 +55,12 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ProviderFilters(Contract):
+    include_airlines: tuple[Code, ...] = Field(default=(), max_length=24)
+    exclude_airlines: tuple[Code, ...] = Field(default=(), max_length=24)
+    maximum_stops: int | None = Field(default=None, ge=0, le=6)
+
+
 class SearchRequest(Contract):
     origin: Code
     destination: Code
@@ -68,6 +74,8 @@ class SearchRequest(Contract):
         settings.currency
     )
     market: Annotated[str, StringConstraints(to_upper=True, pattern=r"(?i)^[A-Z]{2}$")] = "AU"
+
+    provider_filters: ProviderFilters | None = None
 
     @model_validator(mode="after")
     def validate_trip(self):
@@ -87,7 +95,15 @@ class SearchRequest(Contract):
 
     @property
     def canonical_key(self) -> str:
-        return fingerprint({"version": 1, **self.model_dump(mode="json")})
+        return fingerprint(
+            {
+                "version": 1,
+                **self.model_dump(
+                    mode="json",
+                    exclude={"provider_filters"} if self.provider_filters is None else None,
+                ),
+            }
+        )
 
 
 class Filters(Contract):
@@ -195,7 +211,7 @@ class Segment(Contract):
     def valid_timing(self):
         if self.departure.utcoffset() is None or self.arrival.utcoffset() is None:
             raise ValueError("Segment times must include a timezone offset")
-        if self.arrival <= self.departure:
+        if self.arrival.astimezone(UTC) <= self.departure.astimezone(UTC):
             raise ValueError("Segment arrival must follow departure")
         ZoneInfo(self.departure_timezone)
         ZoneInfo(self.arrival_timezone)
@@ -204,7 +220,8 @@ class Segment(Contract):
 
 class Offer(Contract):
     segments: list[list[Segment]]
-    seller: str
+    seller: str | None = None
+    itinerary_complete: bool = True
     price: int = Field(gt=0)
     currency: str
     checked_bags: int | None = None
@@ -223,6 +240,11 @@ class SearchResult(Contract):
     indicative: bool = False
     retry_after: int | None = None
     warning: str | None = None
+    upstream_id: str | None = None
+    upstream_fetched_at: datetime | None = None
+    cache_status: Literal["unknown", "recent", "cached"] = "unknown"
+    price_insights: dict | None = None
+    defer_until: datetime | None = None
 
 
 class ProviderHealth(Contract):
@@ -317,6 +339,20 @@ def matches(offer: Offer, filters: Filters) -> bool:
             available.isdisjoint(exclude) and (None not in values or filters.allow_unknown)
         )
 
+    if (
+        not offer.itinerary_complete
+        and not filters.allow_unknown
+        and (
+            filters.exclude_airlines
+            or filters.exclude_operating
+            or filters.exclude_transit
+            or filters.maximum_stops is not None
+            or filters.maximum_minutes is not None
+            or filters.departure_from is not None
+            or filters.departure_through is not None
+        )
+    ):
+        return False
     segments = [segment for leg in offer.segments for segment in leg]
     if not codes(
         [s.marketing for s in segments], filters.include_airlines, filters.exclude_airlines
@@ -348,4 +384,6 @@ def matches(offer: Offer, filters: Filters) -> bool:
         offer.checked_bags, lambda count: count >= filters.checked_bags
     ):
         return False
-    return not filters.seller or offer.seller.casefold() == filters.seller.casefold()
+    return not filters.seller or known(
+        offer.seller, lambda value: value.casefold() == filters.seller.casefold()
+    )

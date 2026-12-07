@@ -7,6 +7,15 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "airportsdata"
+version = "20261126"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/93/2066124e7da894d02948891a8ffa01dd1e94b70fd1e3be6f6fc5c9c5d3c0/airportsdata-20261126.tar.gz", hash = "sha256:bffb15311f0b0de3612d991fd4ed1153c6216bced46970428b89caf00a44c3e8", size = 950296, upload-time = "2026-11-26T06:22:38.355Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/06/35/28fb45cd3f023835416145ae6158e71d47b74ede2e40b236b14796f0fec4/airportsdata-20261126-py3-none-any.whl", hash = "sha256:e2ff963f4612a1bd56eb4dc059da35f2e9cfd6678a0812e4e611c12b8226abe0", size = 937930, upload-time = "2026-11-26T06:22:36.602Z" },
+]
+
+[[package]]
 name = "alembic"
 version = "1.20.1"
 source = { registry = "https://pypi.org/simple" }
@@ -238,10 +247,12 @@ name = "fareradar"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "airportsdata" },
     { name = "alembic" },
     { name = "argon2-cffi" },
     { name = "babel" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "procrastinate" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
@@ -251,17 +262,18 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "airportsdata", specifier = "==20261126" },
     { name = "alembic", specifier = "==1.20.1" },
     { name = "argon2-cffi", specifier = "==25.1.0" },
     { name = "babel", specifier = "==2.17.0" },
     { name = "fastapi", specifier = "==0.165.2" },
+    { name = "httpx", specifier = "==0.28.1" },
     { name = "procrastinate", specifier = "==3.8.0" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = "==3.3.9" },
     { name = "pydantic", specifier = "==2.14.4" },
@@ -271,7 +283,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = "==0.28.1" },
     { name = "pytest", specifier = "==9.0.2" },
     { name = "ruff", specifier = "==0.14.11" },
 ]

@@ -35,3 +35,27 @@ For credential rotation, schedule downtime, change the database role password in
 ## Repeat the capacity check
 
 Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATABASE_URL`, and run `PYTHONPATH=backend uv run --locked python backend/tests/benchmark.py`. It creates 20 exact targets and a second synthetic fixture provider, processes 40 searches, and reports API latency, queue wait, database growth and peak Python RSS. Capture `docker stats`, VM allocation, swap and thermals during a separate Compose run on the target Intel Mac, including a sleep/wake cycle.
+
+## SerpApi live setup
+
+Record permission covering background monitoring, redisplay, retention and backups, and verify that the account is on the zero-cost plan with paid overage and automatic purchases disabled. Use a dedicated account to keep other searches from competing for the verified allowance. The owner supplies the local policy record identifier and API key after checking the current terms. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)
+
+Set these non-secret variables for every process in a separate real deployment:
+
+```sh
+export FARERADAR_MODE=real SERPAPI_ENABLED=1
+export SERPAPI_POLICY_REF=your-reviewed-policy-record
+```
+
+For Compose, use a separate project name and volume, create the database secrets, and put the key in the ignored `.secrets/serpapi_key` file with mode 0600. The additional Compose file mounts the key in the worker and connects that process to the outbound network. The adapter uses the documented HTTPS host and endpoints. Set a different `APP_BASE_URL` and `FARE_PORT` if the demo also runs locally.
+
+```sh
+make configure
+export FARE_UID="$(id -u)" FARE_GID="$(id -g)"
+docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml up -d --build
+docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml   exec api python -m app.cli bootstrap owner@example.test
+```
+
+For native worker development, pass `SERPAPI_KEY_FILE` or `SERPAPI_KEY` to the worker process. Start with two one-way watches and one return watch. Each search, including a return lookup, first checks the Account API and reserves a local attempt. Daily watch preferences are subject to the account renewal window and the separate manual allowance. A scheduled return search records outbound quotes as partial. A manual refresh can resolve one candidate’s return leg when the budget allows.
+
+Operations shows account quota and estimated credits remaining after local reservations. A quoted price may omit seller and fee details. Such quotes are visible in history and do not drive verified fare-change emails. Complete one small authorised smoke check and compare the itinerary, passenger count, cabin, currency and price with the provider display before relying on real quotes.

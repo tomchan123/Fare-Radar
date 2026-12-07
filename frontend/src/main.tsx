@@ -2,7 +2,7 @@ import { FormEvent, lazy, ReactNode, Suspense, useEffect, useState } from 'react
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, History, Job, Notification, OfferResponse, Operations, Session, Watch, localDate, money,
-  request, statusLabel, useCredentials } from './api'
+  providerName, request, statusLabel, useCredentials } from './api'
 import WatchForm from './WatchForm'
 import './style.css'
 
@@ -181,7 +181,7 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
     {error && <p className="error" role="alert">{error}</p>}
     {note && <p className="muted" role="status">{note}</p>}
     <div className="metrics">
-      <section className="panel"><span className="label">{current ? 'Current matching low' : 'Last known matching low'}</span><strong>{money((current ?? known)?.price, currency)}</strong>
+      <section className="panel"><span className="label">{current ? 'Latest matching quote' : 'Last known matching quote'}</span><strong>{money((current ?? known)?.price, currency)}</strong>
         <span className="muted">{(current ?? known) ? localDate((current ?? known)?.fetched_at, zone) : 'Awaiting qualifying fares'}</span></section>
       <section className="panel"><span className="label">Historical low</span>
         <strong>{money(offers.data?.baseline?.historic_low, currency)}</strong><span className="muted">Comparable fares for this revision</span></section>
@@ -194,21 +194,24 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
     <section className="panel section"><h2>Matching offers</h2>
       {offers.data?.baseline?.pending_drop_price && <p role="status">A large price drop is awaiting confirmation.</p>}
       <Load result={offers}>{data => data.offers.length ? <div className="offer-list">{data.offers.map(offer =>
-        <details key={offer.id}><summary><span>{offer.seller} · {offer.stale ? 'Stale' : offer.indicative ? 'Indicative' : data.mode === 'demo' ? 'Synthetic' : 'Live'}</span><strong>{money(offer.price, offer.currency)}</strong></summary>
+        <details key={offer.id}><summary><span>{offer.seller ?? providerName(offer.provider)} · {offer.stale ? 'Stale' : offer.cache_status === 'cached' ? 'Cached' : data.mode === 'demo' ? 'Synthetic' : offer.indicative ? 'Indicative' : 'Quote'}</span><strong>{money(offer.price, offer.currency)}</strong></summary>
+          {offer.attributes.itinerary_complete === false && <p className="muted">Outbound shown. Return leg unverified.</p>}
           {offer.segments.map((leg, legIndex) => <ul key={legIndex}>{leg.map((segment, index) => <li key={index}>
             <strong>{segment.origin} → {segment.destination}</strong> · {segment.flight_number ?? 'Flight number unknown'}
             {' · '}{localDate(segment.departure, segment.departure_timezone)} – {localDate(segment.arrival, segment.arrival_timezone)}
             {segment.operating && segment.operating !== segment.marketing && ' · Operated by ' + segment.operating}
           </li>)}</ul>)}
-          <p className="muted">Checked {localDate(offer.fetched_at, zone)} · {offer.attributes.checked_bags == null ? 'Checked bags unknown' : offer.attributes.checked_bags + ' checked bags'}
+          <p className="muted">{offer.upstream_fetched_at ? 'Provider report ' : 'Checked '}{localDate(offer.upstream_fetched_at ?? offer.fetched_at, zone)} · {offer.attributes.checked_bags == null ? 'Checked bags unknown' : offer.attributes.checked_bags + ' checked bags'}
             {' · '}{offer.attributes.fees_complete ? 'Fees included' : 'Fee coverage unknown'}</p>
           {offer.booking_url && <a href={offer.booking_url} target="_blank" rel="noopener noreferrer">Open booking link ↗</a>}
         </details>)}</div> : <p className="muted">No qualifying offers are available for this watch.</p>}</Load>
     </section>
     <section className="panel section"><h2>Collection status</h2><Load result={offers}>{data => data.coverage.length
       ? <div className="table-wrap"><table><thead><tr><th>Provider</th><th>Result</th><th>Last success</th><th>Next check</th><th>Interval</th></tr></thead>
-        <tbody>{data.coverage.map(row => <tr key={row.provider + row.target_id}><td>{row.provider}</td>
-          <td>{statusLabel(row.status)}{row.stale && row.success_at && ' · Stale'}</td><td>{localDate(row.success_at, zone)}</td>
+        <tbody>{data.coverage.map(row => <tr key={row.provider + row.target_id}><td>{providerName(row.provider)}</td>
+          <td>{statusLabel(row.status)}{row.stale && row.success_at && ' · Stale'}{row.warning && <div className="muted">{row.warning}</div>}
+            {row.price_insights?.typical_price_range && <div className="muted">Provider’s typical range {row.price_insights.typical_price_range.map(price => money(price, row.price_insights!.currency)).join(' – ')}</div>}
+          </td><td>{localDate(row.upstream_fetched_at ?? row.success_at, zone)}</td>
           <td>{watch.paused ? 'Paused' : localDate(row.due_at, zone)}</td><td>{row.interval_hours ? row.interval_hours + ' hours' : '—'}</td></tr>)}</tbody></table></div>
       : <p className="muted">No eligible source is configured for this watch.</p>}</Load></section>
     <section className="panel section"><h2>Forecast</h2>
@@ -265,10 +268,12 @@ function OperationsPage({ session }: { session: Session }) {
         <section className="panel"><span className="label">Database usage</span><strong>{(data.disk.bytes / 1048576).toFixed(1)} MiB</strong>
           <span className="muted">{data.disk.paused ? 'Ingestion paused' : data.disk.warning ? 'Approaching storage limit' : 'Within storage budget'}</span></section></div>
       <section className="panel section"><h2>Providers</h2><div className="table-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Searches today</th><th>Last success</th><th>Last error</th><th>Action</th></tr></thead>
-        <tbody>{data.providers.map(provider => <tr key={provider.name}><td>{provider.name}</td><td>{provider.paused ? 'Paused' :
+        <tbody>{data.providers.map(provider => <tr key={provider.name}><td>{providerName(provider.name)}</td><td>{provider.paused ? 'Paused' :
           provider.circuit_until && new Date(provider.circuit_until).getTime() > Date.now() ? 'Cooling down' :
           provider.available ? provider.demo ? 'Synthetic' : 'Available' : 'Unavailable'}</td>
-          <td>{provider.searches_today} / {provider.daily_budget}</td><td>{localDate(provider.last_success, session.timezone)}</td>
+          <td>{provider.searches_today} / {provider.daily_budget}
+            {provider.quota && <div className="muted">{provider.quota.remaining} credits left · renews {localDate(provider.quota.renewal_day, session.timezone, false)}</div>}
+          </td><td>{localDate(provider.last_success, session.timezone)}</td>
           <td>{provider.last_error ? statusLabel(provider.last_error) : '—'}</td><td>{provider.available && <button className="secondary" disabled={busy}
             onClick={() => act('/admin/providers/' + provider.name + '/' + (provider.paused ? 'resume' : 'pause'))}>{provider.paused ? 'Resume' : 'Pause'}</button>}</td></tr>)}</tbody>
       </table></div></section>

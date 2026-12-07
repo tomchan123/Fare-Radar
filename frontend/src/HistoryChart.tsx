@@ -3,7 +3,7 @@ import { init, use } from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { History, localDate, money, statusLabel } from './api'
+import { History, localDate, money, providerName, statusLabel } from './api'
 
 use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -32,7 +32,7 @@ export default function HistoryChart({ points, currency, zone }: { points: Histo
       <details><summary>View price history as a table</summary>
         <div className="table-wrap"><table><thead><tr><th>Checked</th><th>Provider</th><th>Lowest matching fare</th><th>Result</th></tr></thead>
           <tbody>{points.slice().reverse().map(point => <tr key={point.id}>
-            <td>{localDate(point.fetched_at, zone)}</td><td>{point.provider}</td>
+            <td>{localDate(point.fetched_at, zone)}</td><td>{providerName(point.provider)}</td>
             <td>{money(point.price, currency)}</td><td>{statusLabel(point.status)}{point.indicative ? ' · Indicative' : ''}</td>
           </tr>)}</tbody>
         </table></div>

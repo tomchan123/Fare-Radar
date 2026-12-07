@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from app.config import settings
 from app.db import transaction
 from app.domain import (
+    FlightProvider,
     MockProvider,
     SearchRequest,
     SearchResult,
@@ -21,13 +22,33 @@ from app.domain import (
     today,
 )
 
+from app.providers.serpapi import SerpApiProvider
+from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
+
 log = logging.getLogger(__name__)
 queue = procrastinate.App(
     connector=procrastinate.PsycopgConnector(conninfo=settings.database_url, min_size=0, max_size=8)
 )
 dispatch_queue = procrastinate.App(connector=procrastinate.SyncPsycopgConnector())
-PROVIDERS = {"mock": MockProvider()} if settings.mode == "demo" else {}
+PROVIDERS: dict[str, FlightProvider] = {"mock": MockProvider()} if settings.mode == "demo" else {}
+if settings.serpapi_fixture or settings.serpapi_enabled:
+    if settings.serpapi_fixture:
+        PROVIDERS.pop("mock", None)
+    PROVIDERS[SERPAPI] = SerpApiProvider(
+        fixture=settings.serpapi_fixture,
+        policy_ref=settings.serpapi_policy_ref,
+    )
 SUCCESS = {"SUCCESS_WITH_OFFERS", "SUCCESS_NO_OFFERS", "PARTIAL_RESULT"}
+TERMINAL = {
+    "ACCESS_DENIED",
+    "INVALID_REQUEST",
+    "UNSUPPORTED_FILTERS",
+    "NOT_CONFIGURED",
+    "POLICY_DISABLED",
+    "QUOTA_UNKNOWN",
+    "QUOTA_EXHAUSTED",
+    "SCHEDULED_BUDGET_EXHAUSTED",
+}
 TRANSIENT = {"TIMEOUT", "RATE_LIMITED", "PARSER_ERROR", "PROVIDER_ERROR"}
 RETRY_DELAYS = (60, 300, 900, 3600, 21600)
 
@@ -55,6 +76,37 @@ def guarantee_mode(conn):
     )
     if conn.execute("SELECT mode FROM installation").fetchone()["mode"] != settings.mode:
         raise RuntimeError("Use a separate database for real monitoring")
+    mock_enabled = "mock" in PROVIDERS
+    if (
+        conn.execute(
+            """
+        UPDATE providers SET enabled=%s WHERE name='mock' AND enabled IS DISTINCT FROM %s
+        RETURNING name
+    """,
+            (mock_enabled, mock_enabled),
+        ).fetchone()
+        and mock_enabled
+    ):
+        conn.execute("""
+            INSERT INTO target_provider_state (target_id,provider)
+            SELECT DISTINCT target_id,'mock' FROM watch_targets ON CONFLICT DO NOTHING
+        """)
+    enabled = SERPAPI in PROVIDERS
+    changed = conn.execute(
+        """
+        UPDATE providers SET enabled=%s, demo=%s WHERE name=%s
+        AND (enabled,demo) IS DISTINCT FROM (%s,%s) RETURNING name
+    """,
+        (enabled, settings.serpapi_fixture, SERPAPI, enabled, settings.serpapi_fixture),
+    ).fetchone()
+    if changed and enabled:
+        conn.execute(
+            """
+            INSERT INTO target_provider_state (target_id,provider)
+            SELECT DISTINCT target_id,%s FROM watch_targets ON CONFLICT DO NOTHING
+        """,
+            (SERPAPI,),
+        )
 
 
 def interval(departure):
@@ -84,7 +136,7 @@ def available_budget(conn, provider=None):
     return row["global_used"], row["provider_used"]
 
 
-def dispatch(conn, watch_id=None, execution=None):
+def dispatch(conn, watch_id=None, execution=None, *, manual=False):
     conn.execute("SELECT pg_advisory_xact_lock(40101)")
     guarantee_mode(conn)
     if disk_usage(conn)["paused"] or available_budget(conn)[0] >= settings.daily_budget:
@@ -93,7 +145,7 @@ def dispatch(conn, watch_id=None, execution=None):
     target_filter, provider_filter = execution or (None, None)
     rows = conn.execute(
         """
-        SELECT s.*, t.departure, p.daily_budget, ps.circuit_until,
+        SELECT s.*, t.departure, t.request, p.daily_budget, ps.circuit_until,
         j.status AS job_status
         FROM target_provider_state s JOIN search_targets t ON t.id=s.target_id
         JOIN providers p ON p.name=s.provider JOIN provider_state ps ON p.name=ps.provider
@@ -125,6 +177,9 @@ def dispatch(conn, watch_id=None, execution=None):
         ),
     ).fetchall()
     jobs = []
+    quota = None
+    if settings.serpapi_enabled and any(state["provider"] == SERPAPI for state in rows):
+        quota = budget_status(conn)
     for state in rows:
         provider = state["provider"]
         if (
@@ -134,15 +189,24 @@ def dispatch(conn, watch_id=None, execution=None):
             continue
         target = state["target_id"]
         hours = interval(state["departure"])
+        lock = f"collect:{target}:{provider}"
+        args = {"target": target, "provider": provider}
+        if provider == SERPAPI:
+            if quota and (
+                not quota["remaining"]
+                or (not manual and (quota["remaining"] <= 50 or quota["scheduled_attempts"] >= 200))
+            ):
+                continue
+            hours = max(hours, 48 if state["request"].get("return_date") else 24)
+            lock = f"collect:{SERPAPI}"
+            args["manual"] = manual
         job = dispatch_queue.configure_task(
             collect.name,
             queue="collection",
             connection=conn,
-            lock=f"collect:{target}:{provider}",
-        ).defer(
-            target=target,
-            provider=provider,
-        )
+            lock=lock,
+            priority=10 if manual else 0,
+        ).defer(**args)
         conn.execute(
             """
             UPDATE target_provider_state SET active_job=%s, due_at=%s, interval_hours=%s
@@ -298,7 +362,7 @@ def persist_result(conn, context, target, provider, run_id, result, fetched, cur
         return None
     status = result.status
     eligible = [offer for offer in result.offers if offer.currency == currency]
-    if status not in SUCCESS | TRANSIENT | {"ACCESS_DENIED", "INVALID_REQUEST"}:
+    if status not in SUCCESS | TRANSIENT | TERMINAL:
         status = "PARSER_ERROR"
     if status in SUCCESS and (
         len(eligible) != len(result.offers)
@@ -312,12 +376,56 @@ def persist_result(conn, context, target, provider, run_id, result, fetched, cur
     )
     if status in SUCCESS and not complete:
         status = "PARTIAL_RESULT"
+    cache_status = result.cache_status
+    if (
+        status in SUCCESS
+        and result.upstream_id
+        and conn.execute(
+            """
+        SELECT 1 FROM search_runs WHERE target_id=%s AND provider=%s AND upstream_id=%s
+        AND status IN ('SUCCESS_WITH_OFFERS','SUCCESS_NO_OFFERS','PARTIAL_RESULT') LIMIT 1
+    """,
+            (target, provider, result.upstream_id),
+        ).fetchone()
+    ):
+        status, cache_status, complete = "CACHED_RESULT", "cached", False
     conn.execute(
         """
-        UPDATE search_runs SET fetched_at=%s, status=%s, complete=%s, truncated=%s, warning=%s, indicative=%s WHERE id=%s
+        UPDATE search_runs SET fetched_at=%s, status=%s, complete=%s, truncated=%s,
+            warning=%s, indicative=%s, upstream_id=%s, upstream_fetched_at=%s,
+            cache_status=%s, price_insights=%s WHERE id=%s
     """,
-        (fetched, status, complete, truncated, result.warning, result.indicative, run_id),
+        (
+            fetched,
+            status,
+            complete,
+            truncated,
+            result.warning,
+            result.indicative,
+            result.upstream_id,
+            result.upstream_fetched_at,
+            cache_status,
+            Jsonb(result.price_insights) if result.price_insights else None,
+            run_id,
+        ),
     )
+    if result.defer_until and status == "SCHEDULED_BUDGET_EXHAUSTED":
+        conn.execute(
+            """
+            UPDATE target_provider_state SET due_at=greatest(due_at,%s) WHERE target_id=%s AND provider=%s
+        """,
+            (result.defer_until, target, provider),
+        )
+    elif result.defer_until:
+        conn.execute(
+            """
+            UPDATE provider_state SET circuit_until=greatest(circuit_until,%s)
+            WHERE provider=%s
+        """,
+            (result.defer_until, provider),
+        )
+    if status == "CACHED_RESULT":
+        return None
     if status in SUCCESS:
         for offer in sorted(eligible, key=lambda item: item.price)[: settings.max_offers]:
             payload = offer.model_dump(mode="json")
@@ -351,10 +459,10 @@ def persist_result(conn, context, target, provider, run_id, result, fetched, cur
         )
         conn.execute(
             """
-            UPDATE provider_state SET failures=0, circuit_until=NULL, probe_job=NULL,
+            UPDATE provider_state SET failures=0, circuit_until=%s, probe_job=NULL,
             last_success=greatest(last_success,%s), last_error=NULL WHERE provider=%s
         """,
-            (fetched, provider),
+            (result.defer_until, fetched, provider),
         )
         dispatch_queue.configure_task(
             evaluate.name,
@@ -385,28 +493,31 @@ def persist_result(conn, context, target, provider, run_id, result, fetched, cur
         """,
             (fetched + timedelta(seconds=delay), provider),
         )
-    if context.job.attempts >= len(RETRY_DELAYS):
+    max_retries = 3 if provider == SERPAPI else len(RETRY_DELAYS)
+    if context.job.attempts >= max_retries:
         return False
     retry_seconds = RETRY_DELAYS[context.job.attempts]
-    return fetched + timedelta(
+    retry_at = fetched + timedelta(
         seconds=max(delay, retry_seconds + random.randint(0, retry_seconds // 5))
     )
+    return max(retry_at, result.defer_until) if result.defer_until else retry_at
 
 
 @queue.task(queue="collection", pass_context=True, retry=CollectionRetry())
-def collect(context, target: int, provider: str):
+def collect(context, target: int, provider: str, manual: bool = False):
     with transaction() as conn:
         attempt = begin_collection(conn, context, target, provider)
     if attempt is None:
         return
     run_id, request, sequence = attempt
     try:
-        result = asyncio.run(
-            asyncio.wait_for(
-                PROVIDERS[provider].search(SearchRequest.model_validate(request), sequence),
-                timeout=30,
-            )
-        )
+        search = SearchRequest.model_validate(request)
+        adapter = PROVIDERS[provider]
+        if isinstance(adapter, SerpApiProvider):
+            pending = adapter.search(search, sequence, manual=manual)
+        else:
+            pending = adapter.search(search, sequence)
+        result = asyncio.run(asyncio.wait_for(pending, timeout=60 if provider == SERPAPI else 30))
     except TimeoutError:
         result = SearchResult(status="TIMEOUT")
     except Exception:

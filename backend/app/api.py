@@ -21,6 +21,7 @@ from app.db import transaction
 from app.domain import Watch
 from app.forecast import forecast
 from app.pipeline import PROVIDERS, available_budget, disk_usage, dispatch, guarantee_mode
+from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
 from app.watches import current_offers, history, owned_watch, save_watch
 
 
@@ -290,7 +291,7 @@ def refresh_watch(watch_id: int, user: Owner):
         watch = require_watch(conn, user, watch_id)
         if watch["paused"]:
             raise error(409, "Resume this watch before refreshing")
-        jobs = dispatch(conn, watch_id)
+        jobs = dispatch(conn, watch_id, manual=True)
         if not jobs:
             raise error(
                 409, "No refresh is eligible. Check for queued work, cooldown or quota limits."
@@ -378,6 +379,8 @@ def providers(user: Owner):
         for row in rows:
             row["available"] = row["enabled"] and row["name"] in PROVIDERS
             row["searches_today"] = available_budget(conn, row["name"])[1]
+            if row["name"] == SERPAPI:
+                row["quota"] = budget_status(conn) if row["available"] and not row["demo"] else None
         return {
             "providers": rows,
             "disk": disk_usage(conn),
@@ -442,7 +445,10 @@ def replay_job(job_id: int, user: Owner):
         if not watch:
             raise error(409, "No active watch for this job")
         jobs = dispatch(
-            conn, watch["id"], execution=(job["args"]["target"], job["args"]["provider"])
+            conn,
+            watch["id"],
+            execution=(job["args"]["target"], job["args"]["provider"]),
+            manual=True,
         )
         if not jobs:
             raise error(409, "Target is ineligible for retry")
