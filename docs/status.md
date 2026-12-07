@@ -6,7 +6,7 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Added a terminal wizard for live setup, port changes and key rotation, plus an unattended rebuild command for updates. The wizard reuses the existing live database and owner. All 42 backend tests passed. An isolated Docker smoke test verified interactive bootstrap, an in-place rebuild with a saved paused watch, and worker recreation on key rotation. The smoke test used a dummy key and made no fare requests.
+Reworked the README for public use and expanded ignore rules for local configuration, private keys, and database artifacts. Gitleaks found no credential matches in the tracked files or Git history. The public history retains project attribution and omits local machine inventory.
 
 ## Milestones
 

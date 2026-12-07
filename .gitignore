@@ -1,4 +1,7 @@
 .env
+.env.*
+!.env.example
+.envrc
 .secrets/
 .venv/
 node_modules/
@@ -11,3 +14,11 @@ playwright-report/
 test-results/
 *.dump
 *.age
+*.dump.sha256
+*.dump.age.sha256
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.p12
+*.pfx

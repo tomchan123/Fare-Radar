@@ -1,6 +1,8 @@
 .git
-.env
-.secrets
+**/.env
+**/.env.*
+**/.envrc
+**/.secrets
 .venv
 **/node_modules
 **/dist
@@ -9,5 +11,13 @@
 **/.ruff_cache
 **/test-results
 **/playwright-report
-*.age
-*.dump
+**/*.age
+**/*.dump
+**/*.dump.sha256
+**/*.dump.age.sha256
+**/*.sqlite
+**/*.sqlite3
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx

@@ -1,10 +1,10 @@
 # FareRadar
 
-FareRadar is a local flight fare monitor with a React dashboard, FastAPI, and a PostgreSQL-backed job queue and email outbox. The current release runs in demo mode with deterministic synthetic fares. Live flight monitoring requires an approved provider integration.
+FareRadar is a self-hosted dashboard for following flight prices. Create a watch for a route and travel dates, compare fare history, and review alerts and provider status. Live quotes come from Google Flights via SerpApi. The demo uses synthetic fares and needs no API key.
 
-## Run the demo
+## Try the demo
 
-Install Docker with Compose v2 and set its VM initially to 2 vCPU and 4 GiB RAM on the target Intel Mac. Check the installed macOS version against [Docker’s Mac requirements](https://docs.docker.com/desktop/setup/install/mac-install) and allow at least 20 GiB of free disk space. On an Apple silicon development machine, add `FARE_PLATFORM=linux/arm64` to the first command.
+Install Docker with Compose v2 and run these commands from the repository. On Apple silicon, use `FARE_PLATFORM=linux/arm64 make demo` for the first command.
 
 ```sh
 make demo
@@ -12,40 +12,45 @@ make bootstrap EMAIL=owner@example.test
 make seed
 ```
 
-Enter a password of at least 14 characters when prompted. Open [FareRadar](http://localhost:8080) using the configured origin and sign in. The home page lets you search for airports by city, name or IATA code, choose dates, and create a watch. Advanced options carries the trip into the full form for fare filters and alerts. Mailpit is available at [localhost:8025](http://localhost:8025). The app binds to loopback and PostgreSQL stays on an internal Docker network. Demo emails go to the test inbox. Use `make up` to start the stack without Mailpit.
+Follow the password prompt, then sign in at [localhost:8080](http://localhost:8080). The home page lets you search for airports by city, name, or IATA code and pick one-way or return dates. **Advanced options** adds fare filters and alerts. The seed command is optional and creates three sample watches. Demo emails appear in [Mailpit](http://localhost:8025).
 
-Make creates local database credentials in `.secrets/` with restricted permissions. Docker Compose uses a named data volume. `make down` stops the app and preserves that volume. Use `docker compose -f compose.yml -f compose.dev.yml --profile dev-mail down` to stop the Mailpit profile as well.
+## Track live fares
 
-The seed adds three watches. The first completed mock search for an exact target quotes 960 major units for one adult. Its second completed search quotes 829. Manual refresh is subject to the same 15-minute cooldown and search budget as other work. Set a target above the first quote to see an alert on the initial collection.
+Use a Mac or Linux host with Docker Compose v2 and Python 3.10+. Run the setup wizard and enter a SerpApi Free account key when prompted.
 
-## Google Flights via SerpApi
+```sh
+make live
+```
 
-Run `SERPAPI_FIXTURE=1 make demo` to exercise the SerpApi provider with synthetic HTTP responses in the demo database. The fixture runs without internet access or a key and replaces the built-in mock on this profile. It shows representative carriers including SQ, CX, QF, JQ and MH. A live account is needed to establish actual coverage. [Provider setup and gates](docs/runbook.md#serpapi-live-setup)
+The live portal defaults to [localhost:8081](http://localhost:8081) and uses a separate database from the demo. After updating your checkout, run `make live-update` to rebuild with your existing database and settings. Run `make live` again to change the port or rotate the key.
 
-## Run with real fares
+SerpApi searches are subject to account quotas. Quotes with unverified fees appear in history and are excluded from verified fare-change alerts. To try the SerpApi response format offline, run `SERPAPI_FIXTURE=1 make demo`. [Live setup and troubleshooting](docs/runbook.md#serpapi-live-setup)
 
-Run `make live` from the repository on a Mac or Linux host with Python 3.10+ and Docker Compose v2. The wizard asks for your SerpApi Free API key and creates an owner account if needed. The live portal defaults to [localhost:8081](http://localhost:8081).
+## Develop and test
 
-After updating your local checkout, run `make live-update` to rebuild and restart using the saved settings. Use `make live` to change the port or rotate the key. Both commands keep the live database and existing owner. [Live setup and manual commands](docs/runbook.md#serpapi-live-setup)
+The backend uses FastAPI and PostgreSQL, including its job queue and notification outbox. The frontend uses React, TypeScript, and Vite.
 
-## Develop and verify
-
-Use Python 3.13 with uv, Node 22.23.1, and PostgreSQL 17. Backend verification uses a disposable PostgreSQL database whose name ends with `_test`. The integration suite resets tables between tests.
+Use Python 3.13 with uv, Node 22.23.1, and PostgreSQL 17. Integration tests reset tables in a disposable database whose name ends in `_test`.
 
 ```sh
 uv sync --locked
 uv run ruff check backend infrastructure
 uv run ruff format --check backend infrastructure
-DATABASE_URL=postgresql://postgres:local-test-password@localhost/fareradar_test \
-  uv run alembic -c backend/alembic.ini upgrade head
-DATABASE_URL=postgresql://postgres:local-test-password@localhost/fareradar_test \
-  FARERADAR_TEST_DB=1 uv run pytest
+uv run pytest
+
 cd frontend
 npm ci
 npm run test
 npm run build
 ```
 
-The Compose API serves the built frontend. For native development, set `DATABASE_URL`, run migrations, then start `PYTHONPATH=backend uv run uvicorn app.api:app --port 8080` plus `python -m app.cli scheduler` and `python -m app.cli worker` in separate processes with the same environment. To run Vite separately, set `APP_BASE_URL=http://localhost:5173` on the API process and use `npm run dev`. The REST schema is at `/openapi.json` and health endpoints are at `/health` and `/ready`.
+For PostgreSQL integration tests, point `DATABASE_URL` at your disposable database, run `uv run alembic -c backend/alembic.ini upgrade head`, then run `FARERADAR_TEST_DB=1 uv run pytest`.
 
-See the [runbook](docs/runbook.md), [implementation status](docs/status.md), and [provider matrix](docs/provider-matrix.md).
+## Documentation
+
+- [Runbook and backups](docs/runbook.md)
+- [Provider status and limitations](docs/provider-matrix.md)
+- [Architecture decisions](docs/adr/)
+- [Current implementation status](docs/status.md)
+
+The portal binds to localhost by default. Keep keys, local configuration, and database backups out of Git. The setup commands store secrets under `.secrets/`.
