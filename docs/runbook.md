@@ -1,0 +1,37 @@
+# FareRadar runbook
+
+## Install and start
+
+On the Intel 4-core, 8 GB Mac, begin with a Docker VM capped at 2 vCPU and 4 GiB RAM. Use the Intel build for a supported macOS version, or a supported Linux VM or native development setup if the target Mac cannot run a supported release. Keep approximately 768 MiB available inside the VM and at least 20 GiB free on the host. The Compose defaults use 640 MiB for PostgreSQL, 320 MiB for the API, 128 MiB for the scheduler and 512 MiB for the general worker. Check `docker stats`, Activity Monitor memory pressure, swap and disk free space during the first week. [Docker Desktop Mac requirements](https://docs.docker.com/desktop/setup/install/mac-install)
+
+Run `make demo`, bootstrap the owner, then optionally run `make seed`. Compose restarts long-running processes once Docker starts. Start Docker after login or reboot, check `docker compose ps`, and confirm `/ready`. Set macOS energy options while plugged in if the machine should collect overnight. Closing the lid can suspend it. On wake, a scheduler tick coalesces missed slots and checks quotas before work resumes.
+
+Use the exact configured `APP_BASE_URL` in the browser. Local HTTP uses an HttpOnly SameSite cookie. HTTPS origins also get a Secure cookie. For private remote access, provision an authenticated private VPN and HTTPS reverse proxy, then configure the HTTPS origin and limit access to that network. Keep PostgreSQL, the worker and Mailpit private. Mailpit is a development test relay.
+
+## Inspect collection and delivery
+
+Use Operations for queued jobs, terminal states, search budgets, database usage and recent provider errors. Review watch coverage and the last successful fetch before relying on an alert. A failed query preserves the previous successful offer with a stale marker. For manual refresh or replay, the same target cooldown and daily quota apply. Resuming a provider after explicit denial requires owner review of the cause and terms.
+
+The scheduler checks about once per minute. Expired and paused watches are ineligible, and jobs check eligibility again before collection. The database storage warning starts at 70% of the configured budget and new collection attempts pause at 90%. Check filesystem usage separately. Reduce collection volume or move the data volume to larger storage as appropriate. Audit retained data and backups before removing them.
+
+The outbox distinguishes queued, retry, expired, failed, suppressed and accepted messages. Accepted means the relay acknowledged the message. SMTP timeouts or an acknowledgement lost during a crash can create duplicate messages. Delivery keeps the same Message-ID across attempts, and queued messages expire after 24 hours. In demo, blank `DEMO_RECIPIENT` records the alert with a suppressed delivery status. The default Compose network supports a private SMTP relay. An external relay requires intentional network and secret configuration. Use STARTTLS and verify the sender and domain configuration for external delivery.
+
+For connection failures, check the database and API readiness, Docker disk space and container logs. Restore the database connection and allow the scheduler to recover stale jobs. Avoid manually queuing a replacement while the original job is eligible to retry.
+
+## Encrypted backups and restore
+
+Install [age](https://github.com/FiloSottile/age) and create a key. Keep the private identity separately from the backup files. Supply the public recipient and a mounted off-device destination with restricted access. Configure a daily invocation of `make backup` in the host scheduler after verifying the mount and identity handling. The script streams a custom-format PostgreSQL dump through age using a read-only database role and creates a SHA-256 sidecar.
+
+```sh
+BACKUP_DIR=/Volumes/Backups/FareRadar BACKUP_RECIPIENT=age1... make backup
+BACKUP_FILE=/Volumes/Backups/FareRadar/fareradar-....dump.age \
+  BACKUP_IDENTITY=/path/to/off-device-restore-key make restore-test
+```
+
+Run the restore test monthly. It verifies the checksum, restores into a fresh scratch database, checks counts and the migration version, and expires old queued deliveries. The running application stays on its original database. On actual host loss, provision a fresh supported host and PostgreSQL instance, restore to the saved schema version with application processes stopped, reconcile pending sends and stale jobs, and verify counts and readiness before enabling workers. The target recovery point is 24 hours and recovery time is 2–4 hours, conditional on a current off-device backup, the key and access to the replacement host.
+
+For credential rotation, schedule downtime, change the database role password in PostgreSQL, update the matching file in `.secrets/`, and recreate dependent containers. Keep credentials out of command arguments and shell history. Take a verified backup before changing database versions or applying a migration with significant data changes. Restore a compatible backup for schema rollback.
+
+## Repeat the capacity check
+
+Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATABASE_URL`, and run `PYTHONPATH=backend uv run --locked python backend/tests/benchmark.py`. It creates 20 exact targets and a second synthetic fixture provider, processes 40 searches, and reports API latency, queue wait, database growth and peak Python RSS. Capture `docker stats`, VM allocation, swap and thermals during a separate Compose run on the target Intel Mac, including a sleep/wake cycle.

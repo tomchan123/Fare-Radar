@@ -1,0 +1,19 @@
+services:
+  worker:
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_TLS: "0"
+      DEMO_RECIPIENT: demo@example.test
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    profiles: [dev-mail]
+    networks: [private, web]
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+    mem_limit: 96m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

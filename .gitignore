@@ -1,0 +1,13 @@
+.env
+.secrets/
+.venv/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+playwright-report/
+test-results/
+*.dump
+*.age

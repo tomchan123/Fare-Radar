@@ -1,0 +1,431 @@
+import asyncio
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api import app, passwords
+from app.db import transaction
+from app.domain import MockProvider, SearchResult, today
+from app.pipeline import dispatch, dispatch_queue, evaluate, queue
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("FARERADAR_TEST_DB") != "1",
+    reason="Requires a migrated disposable PostgreSQL database",
+)
+
+
+@pytest.fixture
+def client():
+    with transaction() as conn:
+        database = conn.execute("SELECT current_database() AS name").fetchone()["name"]
+        assert database.endswith("_test"), "Use a disposable database named *_test"
+        conn.execute("""
+            TRUNCATE users,login_limits,search_targets,itineraries,daily_usage,procrastinate_jobs
+            RESTART IDENTITY CASCADE
+        """)
+        conn.execute("UPDATE providers SET paused=false")
+        conn.execute("""
+            UPDATE provider_state SET failures=0,circuit_until=NULL,probe_job=NULL,last_error=NULL,last_success=NULL
+        """)
+        conn.execute(
+            "INSERT INTO users (email,password_hash,timezone) VALUES (%s,%s,%s)",
+            ("owner@example.test", passwords.hash("temporary test password"), "Australia/Adelaide"),
+        )
+    with TestClient(app) as client:
+        assert client.get("/api/v1/watches").status_code == 401
+        login = client.post(
+            "/api/v1/session",
+            json={"email": "owner@example.test", "password": "temporary test password"},
+        )
+        assert login.status_code == 200, login.text
+        client.headers["X-CSRF-Token"] = login.json()["csrf"]
+        yield client
+
+
+def watch_payload():
+    return {
+        "request": {
+            "origin": "ADL",
+            "destination": "SIN",
+            "departure": str(today() + timedelta(days=45)),
+            "currency": "AUD",
+        },
+        "rules": {"target": 85000, "percent_change": 10},
+    }
+
+
+def create(client, payload=None):
+    result = client.post("/api/v1/watches", json=payload or watch_payload())
+    assert result.status_code == 201, result.text
+    return result.json()
+
+
+def drain(queues=("collection", "evaluation")):
+    async def worker():
+        async with queue.open_async():
+            await queue.run_worker_async(
+                queues=list(queues), wait=False, install_signal_handlers=False
+            )
+
+    asyncio.run(worker())
+
+
+def ready_again():
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE target_provider_state SET last_attempt=now()-interval '16 minutes', due_at=now()"
+        )
+
+
+def test_end_to_end(client):
+    watch = create(client)
+    peer = create(client)
+    invalid = watch_payload()
+    invalid["request"]["departure"] = "2020-01-01"
+    assert client.post("/api/v1/watches", json=invalid).status_code == 422
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM search_targets").fetchone()["n"] == 1
+        assert conn.execute("SELECT count(*) AS n FROM procrastinate_jobs").fetchone()["n"] == 1
+    drain()
+    path = "/api/v1/watches/" + str(watch["id"])
+    assert client.get(path + "/offers").json()["offers"][0]["price"] == 96000
+    assert client.post(path + "/refresh").status_code == 409
+    ready_again()
+    refresh = client.post(path + "/refresh")
+    assert refresh.status_code == 202, refresh.text
+    job_id = refresh.json()["job_id"]
+    drain()
+    assert client.get("/api/v1/jobs/" + str(job_id)).json()["status"] == "succeeded"
+    assert [point["price"] for point in client.get(path + "/history").json()] == [96000, 82900]
+    assert client.get(path + "/forecast").json()["status"] == "insufficient_data"
+    notifications = client.get("/api/v1/notifications").json()
+    event = next(item for item in notifications if item["watch_id"] == watch["id"])
+    assert event["current"] == 82900 and event["previous"] == 96000
+    assert event["reasons"] == ["Target reached", "Percentage fare change"]
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 4
+        latest = conn.execute("SELECT max(id) AS id FROM search_runs").fetchone()["id"]
+        dispatch_queue.configure_task(evaluate.name, queue="evaluation", connection=conn).defer(
+            run_id=latest
+        )
+    drain()
+    assert len(client.get("/api/v1/notifications").json()) == 2
+    assert client.get(f"/api/v1/watches/{peer['id']}/offers").json()["complete"]
+
+
+def test_scheduler_concurrency_and_coalescing(client):
+    create(client)
+    drain()
+    ready_again()
+    with transaction() as conn:
+        conn.execute("UPDATE target_provider_state SET due_at=now()-interval '5 days'")
+
+    def tick():
+        with transaction() as conn:
+            return dispatch(conn)
+
+    with ThreadPoolExecutor(4) as executor:
+        jobs = list(executor.map(lambda _: tick(), range(8)))
+    assert sum(map(len, jobs)) == 1
+    drain()
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM search_runs").fetchone()["n"] == 2
+
+
+def test_timeout_keeps_stale_price_and_explicit_denial_pauses(client, monkeypatch):
+    watch = create(client)
+    path = f"/api/v1/watches/{watch['id']}"
+    drain()
+    ready_again()
+
+    async def timeout(self, request, sequence):
+        return SearchResult(status="TIMEOUT")
+
+    monkeypatch.setattr(MockProvider, "search", timeout)
+    job = client.post(path + "/refresh").json()["job_id"]
+    drain()
+    result = client.get(path + "/offers").json()
+    assert result["offers"][0]["price"] == 96000 and result["offers"][0]["stale"]
+    assert result["coverage"][0]["status"] == "TIMEOUT"
+    assert client.get("/api/v1/notifications").json() == []
+    with transaction() as conn:
+        conn.execute("UPDATE procrastinate_jobs SET scheduled_at=now() WHERE id=%s", (job,))
+
+    async def denied(self, request, sequence):
+        return SearchResult(status="ACCESS_DENIED")
+
+    monkeypatch.setattr(MockProvider, "search", denied)
+    drain()
+    assert client.get("/api/v1/admin/providers").json()["providers"][0]["paused"]
+    ready_again()
+    assert client.post(path + "/refresh").status_code == 409
+
+
+def test_owner_csrf_and_revision(client):
+    watch = create(client)
+    path = f"/api/v1/watches/{watch['id']}"
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO users (email,password_hash,timezone) VALUES (%s,%s,%s)",
+            ("other@example.test", passwords.hash("temporary other password"), "UTC"),
+        )
+    with TestClient(app) as other:
+        assert (
+            other.post(
+                "/api/v1/session",
+                json={"email": "other@example.test", "password": "temporary other password"},
+            ).status_code
+            == 200
+        )
+        assert other.get(path).status_code == 404
+    assert client.post(path + "/refresh", headers={"X-CSRF-Token": "wrong"}).status_code == 403
+    assert client.delete(path, headers={"origin": "https://example.com"}).status_code == 403
+    assert client.patch(path, json={"revision": 9, "watch": watch_payload()}).status_code == 409
+    edit = client.patch(path, json={"revision": 1, "watch": watch_payload() | {"paused": True}})
+    assert edit.status_code == 200
+    drain()
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM search_runs").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_stalled_collector_recovers_without_duplicate_prices(client, committed):
+    from types import SimpleNamespace
+
+    from app.cli import recover_stalled_jobs
+    from app.domain import SearchRequest, now
+    from app.pipeline import begin_collection, persist_result
+
+    create(client)
+
+    async def interrupt_and_recover():
+        async with queue.open_async():
+            manager = queue.job_manager
+            worker = await manager.register_worker()
+            job = await manager.fetch_job(queues=["collection"], worker_id=worker)
+            context = SimpleNamespace(job=job)
+            with transaction() as conn:
+                run, payload, sequence = begin_collection(conn, context, 1, "mock")
+            if committed:
+                result = await MockProvider().search(
+                    SearchRequest.model_validate(payload), sequence
+                )
+                with transaction() as conn:
+                    persist_result(conn, context, 1, "mock", run, result, now(), "AUD")
+            with transaction() as conn:
+                conn.execute(
+                    """
+                    UPDATE procrastinate_workers SET last_heartbeat=now()-interval '5 minutes'
+                    WHERE id=%s
+                """,
+                    (worker,),
+                )
+            await recover_stalled_jobs()
+
+    asyncio.run(interrupt_and_recover())
+    drain()
+    with transaction() as conn:
+        statuses = [
+            row["status"] for row in conn.execute("SELECT status FROM search_runs ORDER BY id")
+        ]
+        assert statuses == (
+            ["SUCCESS_WITH_OFFERS"] if committed else ["CANCELLED", "SUCCESS_WITH_OFFERS"]
+        )
+        assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 2
+        assert (
+            conn.execute(
+                "SELECT count(*) AS n FROM procrastinate_jobs WHERE queue_name='evaluation'"
+            ).fetchone()["n"]
+            == 1
+        )
+
+
+def test_rate_limit_reserves_a_single_attempt_and_honours_retry_after(client, monkeypatch):
+    watch = create(client)
+
+    async def limited(self, request, sequence):
+        return SearchResult(status="RATE_LIMITED", retry_after=1200)
+
+    monkeypatch.setattr(MockProvider, "search", limited)
+    drain()
+    with transaction() as conn:
+        assert conn.execute("SELECT sum(searches) AS n FROM daily_usage").fetchone()["n"] == 1
+        row = conn.execute("""
+            SELECT j.status, j.scheduled_at, ps.circuit_until
+            FROM procrastinate_jobs j CROSS JOIN provider_state ps
+        """).fetchone()
+        assert row["status"] == "todo"
+        assert row["scheduled_at"] >= row["circuit_until"]
+        assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 0
+    assert client.post(f"/api/v1/watches/{watch['id']}/refresh").status_code == 409
+
+
+def test_outbox_survives_failed_smtp_and_uses_same_message_id(client, monkeypatch):
+    import smtplib
+    from dataclasses import replace
+
+    from app import alerts, notifications
+
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+    monkeypatch.setattr(
+        notifications,
+        "settings",
+        replace(notifications.settings, smtp_host="relay.test", smtp_tls=False),
+    )
+    payload = watch_payload()
+    payload["rules"]["target"] = 100000
+    create(client, payload)
+    drain()
+    messages = []
+
+    class Relay:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def send_message(self, message):
+            messages.append(message)
+            if len(messages) == 1:
+                raise smtplib.SMTPServerDisconnected("temporary test outage")
+
+    monkeypatch.setattr(notifications.smtplib, "SMTP", Relay)
+    assert notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "retry"
+    with transaction() as conn:
+        conn.execute("UPDATE notification_outbox SET next_retry=now()")
+    assert notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "accepted"
+    assert messages[0]["Message-ID"] == messages[1]["Message-ID"]
+    assert "Synthetic demo prices" in messages[1].get_content()
+
+
+def test_storage_limit_pauses_ingestion_and_surfaces_warning(client, monkeypatch):
+    from dataclasses import replace
+
+    from app import pipeline
+
+    monkeypatch.setattr(pipeline, "settings", replace(pipeline.settings, data_budget=1))
+    watch = create(client)
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM procrastinate_jobs").fetchone()["n"] == 0
+    assert client.get("/api/v1/admin/providers").json()["disk"]["paused"]
+    assert client.post(f"/api/v1/watches/{watch['id']}/refresh").status_code == 409
+    assert client.get(f"/api/v1/watches/{watch['id']}").is_success
+
+
+def test_indicative_results_remain_visible_without_alerting(client, monkeypatch):
+    search = MockProvider.search
+
+    async def indicative(self, request, sequence):
+        result = await search(self, request, sequence)
+        return result.model_copy(update={"indicative": True})
+
+    monkeypatch.setattr(MockProvider, "search", indicative)
+    payload = watch_payload()
+    payload["rules"]["target"] = 100000
+    watch = create(client, payload)
+    drain()
+    result = client.get(f"/api/v1/watches/{watch['id']}/offers").json()
+    assert result["offers"][0]["indicative"] is True and not result["complete"]
+    assert client.get("/api/v1/notifications").json() == []
+
+
+def test_database_disconnect_rolls_back_observations_and_retries_persistence(client, monkeypatch):
+    from app.pipeline import dispatch_queue
+
+    create(client)
+    original = dispatch_queue.configure_task
+    interrupted = False
+
+    def disconnect_once(task, **kwargs):
+        nonlocal interrupted
+        if task == evaluate.name and not interrupted:
+            interrupted = True
+            broken_connection = kwargs["connection"]
+            process = broken_connection.execute("SELECT pg_backend_pid() AS pid").fetchone()["pid"]
+            with transaction() as separate:
+                result = separate.execute(
+                    "SELECT pg_terminate_backend(%s,5000) AS ok", (process,)
+                ).fetchone()
+                assert result["ok"]
+        return original(task, **kwargs)
+
+    monkeypatch.setattr(dispatch_queue, "configure_task", disconnect_once)
+    drain()
+    assert interrupted
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 2
+        assert conn.execute("SELECT count(*) AS n FROM search_runs").fetchone()["n"] == 1
+        assert (
+            conn.execute("""
+            SELECT count(*) AS n FROM procrastinate_jobs WHERE queue_name='evaluation' AND status='succeeded'
+        """).fetchone()["n"]
+            == 1
+        )
+
+
+def test_lost_smtp_ack_retries_with_stable_message_id(client, monkeypatch):
+    from contextlib import contextmanager
+    from dataclasses import replace
+
+    from app import alerts, notifications
+
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+    monkeypatch.setattr(
+        notifications,
+        "settings",
+        replace(notifications.settings, smtp_host="relay.test", smtp_tls=False),
+    )
+    payload = watch_payload()
+    payload["rules"]["target"] = 100000
+    create(client, payload)
+    drain()
+    message_ids = []
+
+    class Relay:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def send_message(self, message):
+            message_ids.append(message["Message-ID"])
+
+    calls = 0
+
+    @contextmanager
+    def lost_ack():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated worker loss after SMTP accepted the message")
+        with transaction() as conn:
+            yield conn
+
+    monkeypatch.setattr(notifications.smtplib, "SMTP", Relay)
+    monkeypatch.setattr(notifications, "transaction", lost_ack)
+    with pytest.raises(OSError):
+        notifications.send_once()
+    assert not notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "sending"
+    with transaction() as conn:
+        conn.execute("UPDATE notification_outbox SET lease_until=now()-interval '1 second'")
+    assert notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "accepted"
+    assert len(message_ids) == 2 and len(set(message_ids)) == 1

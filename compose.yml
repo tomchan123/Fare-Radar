@@ -1,0 +1,110 @@
+x-log: &logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-app-env: &app-env
+  DATABASE_PASSWORD_FILE: /run/secrets/database_password
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+  FARERADAR_MODE: ${FARERADAR_MODE:-demo}
+  DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-AUD}
+  DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Australia/Adelaide}
+  DAILY_SEARCH_BUDGET: ${DAILY_SEARCH_BUDGET:-200}
+  MAX_ACTIVE_TARGETS: ${MAX_ACTIVE_TARGETS:-50}
+  MAX_OFFERS_PER_RUN: ${MAX_OFFERS_PER_RUN:-20}
+  MAX_FLEX_COMBINATIONS: ${MAX_FLEX_COMBINATIONS:-7}
+  HTTP_CONCURRENCY: ${HTTP_CONCURRENCY:-2}
+  DB_BUDGET_MIB: ${DB_BUDGET_MIB:-5120}
+  FORECAST_ENABLED: ${FORECAST_ENABLED:-0}
+
+x-app: &app
+  image: ${FARERADAR_IMAGE:-fareradar:dev}
+  pull_policy: never
+  platform: ${FARE_PLATFORM:-linux/amd64}
+  user: "${FARE_UID:-1000}:${FARE_GID:-1000}"
+  environment: *app-env
+  secrets: [database_password]
+  networks: [private]
+  logging: *logs
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  init: true
+  read_only: true
+  tmpfs: [/tmp:size=32m]
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    platform: ${FARE_PLATFORM:-linux/amd64}
+    environment:
+      POSTGRES_DB: fareradar
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=4MB", "-c", "max_connections=30"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fareradar -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logs
+    mem_limit: 640m
+    restart: unless-stopped
+  migrate:
+    <<: *app
+    build: .
+    restart: "no"
+    environment:
+      <<: *app-env
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [database_password, postgres_password]
+    command: ["/bin/sh", "-ec", "python provision.py && alembic -c backend/alembic.ini upgrade head"]
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *app
+    networks: [private, web]
+    ports: ["127.0.0.1:${FARE_PORT:-8080}:8080"]
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/ready', timeout=4).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "app.cli", "scheduler"]
+    mem_limit: 128m
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_TLS: ${SMTP_TLS:-1}
+      SMTP_SENDER: ${SMTP_SENDER:-fareradar@localhost}
+      DEMO_RECIPIENT: ${DEMO_RECIPIENT:-}
+    command: ["python", "-m", "app.cli", "worker"]
+    mem_limit: 512m
+
+networks:
+  private:
+    internal: true
+  web: {}
+
+secrets:
+  postgres_password:
+    file: ${FARE_SECRETS_DIR:-.secrets}/postgres_password
+  database_password:
+    file: ${FARE_SECRETS_DIR:-.secrets}/database_password
+
+volumes:
+  pgdata:
