@@ -2,11 +2,11 @@
 
 ## Current state
 
-FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. The SerpApi live adapter is implemented and gated on a reviewed agreement and a configured zero-cost account. It has yet to be tested with a live key.
+FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. The SerpApi live adapter is implemented and configured through a live enable switch and a zero-cost account key. It has yet to be tested with a live key.
 
 ## Latest changes
 
-The home page now creates watches through a route-and-date widget. Airport results accept city, name and IATA searches. The calendar supports one-way and return dates with keyboard navigation. The advanced form receives the route, dates and traveller defaults as a draft. Verification passed across 35 Python tests, four frontend unit tests, and three Chrome end-to-end tests. The desktop widget and mobile calendar were checked visually.
+Simplified SerpApi live setup to the live enable switch and an API key. The account check still rejects paid plans before a fare search can run. All 36 backend tests, lint, type checking, and Compose configuration validation passed.
 
 ## Milestones
 
@@ -41,4 +41,4 @@ This short synthetic benchmark used an Apple silicon Mac and an OrbStack VM with
 
 ## Remaining acceptance work
 
-Validate an approved live source and its price comparability, licensing, outbound quotas and restricted egress. Run a sustained benchmark, reboot and sleep/wake validation on the Intel deployment host. Verify off-device backups and live relay delivery there. Long-lived queue and retention behaviour still need sustained-load verification. Browser acquisition, live retention rules beyond the reviewed access gate, production bounce tracking and scheduled forecast materialisation are deferred.
+Validate an approved live source and its price comparability, licensing, outbound quotas and restricted egress. Run a sustained benchmark, reboot and sleep/wake validation on the Intel deployment host. Verify off-device backups and live relay delivery there. Long-lived queue and retention behaviour still need sustained-load verification. Browser acquisition, live retention rules, production bounce tracking and scheduled forecast materialisation are deferred.

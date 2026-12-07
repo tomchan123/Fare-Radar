@@ -36,7 +36,6 @@ if settings.serpapi_fixture or settings.serpapi_enabled:
         PROVIDERS.pop("mock", None)
     PROVIDERS[SERPAPI] = SerpApiProvider(
         fixture=settings.serpapi_fixture,
-        policy_ref=settings.serpapi_policy_ref,
     )
 SUCCESS = {"SUCCESS_WITH_OFFERS", "SUCCESS_NO_OFFERS", "PARTIAL_RESULT"}
 TERMINAL = {
@@ -44,7 +43,7 @@ TERMINAL = {
     "INVALID_REQUEST",
     "UNSUPPORTED_FILTERS",
     "NOT_CONFIGURED",
-    "POLICY_DISABLED",
+    "UNSUPPORTED_ACCOUNT",
     "QUOTA_UNKNOWN",
     "QUOTA_EXHAUSTED",
     "SCHEDULED_BUDGET_EXHAUSTED",

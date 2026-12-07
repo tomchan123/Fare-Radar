@@ -55,9 +55,8 @@ class SerpApiProvider:
     name = NAME
     parser_version = "1"
 
-    def __init__(self, *, fixture: bool = False, policy_ref: str = ""):
+    def __init__(self, *, fixture: bool = False):
         self.fixture = fixture
-        self.policy_ref = policy_ref
 
     def key(self) -> str:
         if not os.getenv("SERPAPI_KEY_FILE"):
@@ -70,8 +69,6 @@ class SerpApiProvider:
     async def health_check(self) -> ProviderHealth:
         if self.fixture:
             return ProviderHealth(available=True, details="Synthetic HTTP responses")
-        if not self.policy_ref:
-            return ProviderHealth(available=False, details="POLICY_DISABLED")
         if not self.key():
             return ProviderHealth(available=False, details="NOT_CONFIGURED")
         return ProviderHealth(available=True, details="Configured; account verified before search")

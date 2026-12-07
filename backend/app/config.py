@@ -35,7 +35,6 @@ class Settings:
     mode: str = os.getenv("FARERADAR_MODE", "demo")
     serpapi_fixture: bool = os.getenv("SERPAPI_FIXTURE", "0") == "1"
     serpapi_enabled: bool = os.getenv("SERPAPI_ENABLED", "0") == "1"
-    serpapi_policy_ref: str = os.getenv("SERPAPI_POLICY_REF", "").strip()
     max_targets: int = integer("MAX_ACTIVE_TARGETS", 50, 1, 200)
     daily_budget: int = integer("DAILY_SEARCH_BUDGET", 200, 1, 2000)
     max_offers: int = integer("MAX_OFFERS_PER_RUN", 20, 1, 100)

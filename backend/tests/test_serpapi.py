@@ -87,18 +87,14 @@ def test_unsupported_filters_do_not_make_http_requests(monkeypatch):
     assert result.status == "UNSUPPORTED_FILTERS"
 
 
-def test_policy_and_key_gates_do_not_make_http_requests(monkeypatch):
+def test_missing_key_does_not_make_http_requests(monkeypatch):
     def fail(*_):
         pytest.fail("An unconfigured provider opened HTTP")
 
     use_transport(monkeypatch, fail)
     monkeypatch.delenv("SERPAPI_KEY", raising=False)
     monkeypatch.delenv("SERPAPI_KEY_FILE", raising=False)
-    assert asyncio.run(SerpApiProvider().search(trip(), 1)).status == "POLICY_DISABLED"
-    assert (
-        asyncio.run(SerpApiProvider(policy_ref="approved").search(trip(), 1)).status
-        == "NOT_CONFIGURED"
-    )
+    assert asyncio.run(SerpApiProvider().search(trip(), 1)).status == "NOT_CONFIGURED"
 
 
 def test_return_follow_up_uses_a_separate_reserved_search(monkeypatch, caplog):
@@ -126,7 +122,7 @@ def test_return_follow_up_uses_a_separate_reserved_search(monkeypatch, caplog):
     )
     monkeypatch.setattr(serpapi, "settle", lambda reservation: None)
     with caplog.at_level("INFO"):
-        result = asyncio.run(SerpApiProvider(policy_ref="approved").search(request, 1, manual=True))
+        result = asyncio.run(SerpApiProvider().search(request, 1, manual=True))
     assert len(outbound_queries) == len(accounted) == 2 and reservations == [True, True]
     assert outbound_queries[0]["type"] == "1"
     assert outbound_queries[1]["departure_token"].startswith("fixture-departure-")
@@ -158,7 +154,7 @@ def test_exhausted_follow_up_retains_partial_outbound(monkeypatch):
     monkeypatch.setattr(serpapi, "before_account", lambda **_: None)
     monkeypatch.setattr(serpapi, "reserve", reserve)
     monkeypatch.setattr(serpapi, "settle", lambda reservation: None)
-    result = asyncio.run(SerpApiProvider(policy_ref="approved").search(request, 1, manual=True))
+    result = asyncio.run(SerpApiProvider().search(request, 1, manual=True))
     assert result.status == "PARTIAL_RESULT" and result.defer_until
     assert len(searches) == 1 and all(not item.itinerary_complete for item in result.offers)
 
@@ -187,7 +183,7 @@ def test_bad_responses_are_categorised_without_hiding_failures(
 
 def test_account_verifies_free_active_renewal_and_limits():
     assert Account.parse(account_payload()).hour_remaining == 50
-    with pytest.raises(QuotaError, match="POLICY_DISABLED"):
+    with pytest.raises(QuotaError, match="UNSUPPORTED_ACCOUNT"):
         Account.parse(account_payload(plan_monthly_price=25))
     with pytest.raises(QuotaError, match="QUOTA_UNKNOWN"):
         Account.parse(account_payload(plan_renewal_date=None))
@@ -199,3 +195,18 @@ def test_explicit_empty_response_remains_distinct_from_invalid_payload():
     request = trip(provider_filters=ProviderFilters(include_airlines=("ZZ",)))
     result = asyncio.run(SerpApiProvider(fixture=True).search(request, 1))
     assert result.status == "SUCCESS_NO_OFFERS" and result.complete
+
+
+def test_paid_account_stops_before_search_without_local_setup_reference(monkeypatch):
+    calls = []
+
+    def respond(call):
+        calls.append(call.url.path)
+        return httpx.Response(200, json=account_payload(plan_monthly_price=25))
+
+    monkeypatch.setenv("SERPAPI_KEY", "unused-test-secret")
+    use_transport(monkeypatch, respond)
+    monkeypatch.setattr(serpapi, "before_account", lambda **_: None)
+    result = asyncio.run(SerpApiProvider().search(trip(), 1))
+    assert result.status == "UNSUPPORTED_ACCOUNT"
+    assert calls == ["/account"]

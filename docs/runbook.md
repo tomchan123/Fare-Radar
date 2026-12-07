@@ -38,13 +38,12 @@ Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATA
 
 ## SerpApi live setup
 
-Record permission covering background monitoring, redisplay, retention and backups, and verify that the account is on the zero-cost plan with paid overage and automatic purchases disabled. Use a dedicated account to keep other searches from competing for the verified allowance. The owner supplies the local policy record identifier and API key after checking the current terms. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)
+Use the API key from an active SerpApi Free account. FareRadar checks the account plan and available quota before searching. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)
 
 Set these non-secret variables for every process in a separate real deployment:
 
 ```sh
-export FARERADAR_MODE=real SERPAPI_ENABLED=1
-export SERPAPI_POLICY_REF=your-reviewed-policy-record
+export FARERADAR_MODE=real SERPAPI_ENABLED=1 SERPAPI_FIXTURE=0
 ```
 
 For Compose, use a separate project name and volume, create the database secrets, and put the key in the ignored `.secrets/serpapi_key` file with mode 0600. The additional Compose file mounts the key in the worker and connects that process to the outbound network. The adapter uses the documented HTTPS host and endpoints. Set a different `APP_BASE_URL` and `FARE_PORT` if the demo also runs locally.
@@ -58,4 +57,4 @@ docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml   exec ap
 
 For native worker development, pass `SERPAPI_KEY_FILE` or `SERPAPI_KEY` to the worker process. Start with two one-way watches and one return watch. Each search, including a return lookup, first checks the Account API and reserves a local attempt. Daily watch preferences are subject to the account renewal window and the separate manual allowance. A scheduled return search records outbound quotes as partial. A manual refresh can resolve one candidate’s return leg when the budget allows.
 
-Operations shows account quota and estimated credits remaining after local reservations. A quoted price may omit seller and fee details. Such quotes are visible in history and do not drive verified fare-change emails. Complete one small authorised smoke check and compare the itinerary, passenger count, cabin, currency and price with the provider display before relying on real quotes.
+Operations shows account quota and estimated credits remaining after local reservations. A quoted price may omit seller and fee details. Such quotes are visible in history and do not drive verified fare-change emails. Start with one live watch and compare the itinerary, passenger count, cabin, currency and price with the provider display before relying on real quotes.

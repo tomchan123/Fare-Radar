@@ -61,7 +61,7 @@ class Account:
                 or not 0 < limit <= TOTAL_LIMIT
                 or not 0 < hourly_limit <= 50
             ):
-                raise QuotaError("POLICY_DISABLED")
+                raise QuotaError("UNSUPPORTED_ACCOUNT")
             if (
                 now().date() >= renewal
                 or renewal > now().date() + timedelta(days=32)
