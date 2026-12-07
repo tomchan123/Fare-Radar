@@ -1,10 +1,11 @@
 SHELL := /bin/sh
 export FARE_UID := $(shell id -u)
 export FARE_GID := $(shell id -g)
+PYTHON ?= python3
 DC = docker compose
 DEMO = $(DC) -f compose.yml -f compose.dev.yml --profile dev-mail
 
-.PHONY: configure up demo down bootstrap seed migrate test backup restore-test
+.PHONY: configure up demo live live-update down bootstrap seed migrate test backup restore-test
 
 configure:
 	@umask 077; mkdir -p .secrets; for name in postgres_password database_password; do \
@@ -16,6 +17,12 @@ up: configure
 
 demo: configure
 	$(DEMO) up -d --build
+
+live:
+	$(PYTHON) infrastructure/live.py
+
+live-update:
+	$(PYTHON) infrastructure/live.py --update
 
 down:
 	$(DC) down

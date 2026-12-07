@@ -1,6 +1,8 @@
 services:
   worker:
     networks: [private, web]
+    labels:
+      org.fareradar.serpapi-key-revision: "${SERPAPI_KEY_REVISION:-}"
     environment:
       SERPAPI_KEY_FILE: /run/secrets/serpapi_key
     secrets: [database_password, serpapi_key]

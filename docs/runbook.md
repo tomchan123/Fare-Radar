@@ -40,6 +40,16 @@ Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATA
 
 Use the API key from an active SerpApi Free account. FareRadar checks the account plan and available quota before searching. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)
 
+### Setup and updates with the terminal wizard
+
+Start Docker and run `make live` from the repository. The wizard uses Python 3.10+ on macOS or Linux. On first setup, accept port 8081 or pick a free port, enter the SerpApi Free account key at the hidden prompt, then enter your owner email and password. The wizard prints the portal address after Compose is ready. FareRadar checks the key and account when the first watch runs.
+
+Run `make live-update` after updating the checked-out source. This rebuilds the live containers and runs migrations using the same database volume. It keeps the existing owner and key. Use the **Change port or SerpApi key** option in `make live` to make changes. Enter a blank key to keep the saved one.
+
+The wizard uses the existing `fareradar-real` Compose project name and can recover the port and secret directory from an existing live API container. It remembers the selected settings in `.secrets/live-config.json`. If a live database volume exists and its password files are missing, restore those files or point `FARE_SECRETS_DIR` to the original directory before continuing. Back up the live database before applying significant migrations.
+
+### Manual setup
+
 Set these non-secret variables for every process in a separate real deployment:
 
 ```sh
@@ -52,7 +62,8 @@ For Compose, use a separate project name and volume, create the database secrets
 make configure
 export FARE_UID="$(id -u)" FARE_GID="$(id -g)"
 docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml up -d --build
-docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml   exec api python -m app.cli bootstrap owner@example.test
+docker compose -p fareradar-real -f compose.yml -f compose.serpapi.yml \
+  exec api python -m app.cli bootstrap owner@example.test
 ```
 
 For native worker development, pass `SERPAPI_KEY_FILE` or `SERPAPI_KEY` to the worker process. Start with two one-way watches and one return watch. Each search, including a return lookup, first checks the Account API and reserves a local attempt. Daily watch preferences are subject to the account renewal window and the separate manual allowance. A scheduled return search records outbound quotes as partial. A manual refresh can resolve one candidate’s return leg when the budget allows.

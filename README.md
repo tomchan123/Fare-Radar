@@ -22,6 +22,12 @@ The seed adds three watches. The first completed mock search for an exact target
 
 Run `SERPAPI_FIXTURE=1 make demo` to exercise the SerpApi provider with synthetic HTTP responses in the demo database. The fixture runs without internet access or a key and replaces the built-in mock on this profile. It shows representative carriers including SQ, CX, QF, JQ and MH. A live account is needed to establish actual coverage. [Provider setup and gates](docs/runbook.md#serpapi-live-setup)
 
+## Run with real fares
+
+Run `make live` from the repository on a Mac or Linux host with Python 3.10+ and Docker Compose v2. The wizard asks for your SerpApi Free API key and creates an owner account if needed. The live portal defaults to [localhost:8081](http://localhost:8081).
+
+After updating your local checkout, run `make live-update` to rebuild and restart using the saved settings. Use `make live` to change the port or rotate the key. Both commands keep the live database and existing owner. [Live setup and manual commands](docs/runbook.md#serpapi-live-setup)
+
 ## Develop and verify
 
 Use Python 3.13 with uv, Node 22.23.1, and PostgreSQL 17. Backend verification uses a disposable PostgreSQL database whose name ends with `_test`. The integration suite resets tables between tests.

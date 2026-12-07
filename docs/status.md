@@ -6,7 +6,7 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Simplified SerpApi live setup to the live enable switch and an API key. The account check still rejects paid plans before a fare search can run. All 36 backend tests, lint, type checking, and Compose configuration validation passed.
+Added a terminal wizard for live setup, port changes and key rotation, plus an unattended rebuild command for updates. The wizard reuses the existing live database and owner. All 42 backend tests passed. An isolated Docker smoke test verified interactive bootstrap, an in-place rebuild with a saved paused watch, and worker recreation on key rotation. The smoke test used a dummy key and made no fare requests.
 
 ## Milestones
 

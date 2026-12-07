@@ -41,6 +41,12 @@ def bootstrap(email, timezone):
         )
 
 
+def owner_status():
+    with transaction() as conn:
+        owner = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+    print("configured" if owner else "missing")
+
+
 def seed():
     if settings.mode != "demo":
         raise SystemExit("Demo seed requires demo mode")
@@ -156,11 +162,13 @@ def main():
     owner = actions.add_parser("bootstrap")
     owner.add_argument("email")
     owner.add_argument("--timezone", default=settings.timezone)
-    for action in ("scheduler", "worker", "tick", "seed"):
+    for action in ("scheduler", "worker", "tick", "seed", "owner-status"):
         actions.add_parser(action)
     args = parser.parse_args()
     if args.action == "bootstrap":
         bootstrap(args.email, args.timezone)
+    elif args.action == "owner-status":
+        owner_status()
     elif args.action == "seed":
         seed()
     elif args.action == "scheduler":
