@@ -13,7 +13,7 @@ from app.api import Email, passwords
 from app.config import secret, settings
 from app.db import transaction
 from app.domain import SearchRequest, Watch, now, today
-from app.notifications import send_once
+from app.notifications import send_once, validate_email_configuration
 from app.pipeline import dispatch, guarantee_mode, queue
 from app.watches import save_watch
 
@@ -136,6 +136,10 @@ async def delivery():
 
 
 async def worker():
+    try:
+        validate_email_configuration()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     with transaction() as conn:
         guarantee_mode(conn)
     async with queue.open_async():

@@ -41,6 +41,8 @@ class Settings:
     max_flex: int = integer("MAX_FLEX_COMBINATIONS", 7, 1, 49)
     concurrency: int = integer("HTTP_CONCURRENCY", 2, 1, 4)
     data_budget: int = integer("DB_BUDGET_MIB", 5120, 1, 100000) * 1024 * 1024
+    email_provider: str = os.getenv("EMAIL_PROVIDER", "smtp")
+    resend_from: str = os.getenv("RESEND_FROM", "").strip()
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = integer("SMTP_PORT", 587, 1, 65535)
     smtp_tls: bool = os.getenv("SMTP_TLS", "1") == "1"
@@ -78,3 +80,6 @@ if settings.serpapi_fixture and settings.mode != "demo":
     raise ValueError("The SerpApi fixture requires demo mode")
 if settings.serpapi_enabled and settings.mode != "real":
     raise ValueError("Live SerpApi requires a separate real-mode database")
+
+if settings.email_provider not in {"smtp", "resend"}:
+    raise ValueError("EMAIL_PROVIDER must be smtp or resend")

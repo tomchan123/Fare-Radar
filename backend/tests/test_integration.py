@@ -554,3 +554,96 @@ def test_airport_search_requires_session_and_returns_valid_watch_codes(client):
     payload["request"]["departure"] = window["last_travel_date"]
     watch = create(client, payload)
     assert watch["request"]["request"]["departure"] == window["last_travel_date"]
+
+
+def test_resend_outbox_retries_same_message_after_rate_limit(client, monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    from app import alerts, notifications, resend
+
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+    monkeypatch.setattr(
+        notifications,
+        "settings",
+        replace(
+            notifications.settings,
+            mode="real",
+            email_provider="resend",
+            resend_from="alerts@example.test",
+        ),
+    )
+    monkeypatch.setattr(notifications, "api_key", lambda: "fixture-key")
+    payload = watch_payload()
+    payload["rules"]["target"] = 100000
+    create(client, payload)
+    drain()
+    with transaction() as conn:
+        conn.execute("""
+            UPDATE notification_outbox
+            SET payload = jsonb_set(payload, '{synthetic}', 'false'), recipient='owner@example.test'
+        """)
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(429, headers={"Retry-After": "1200"})
+        return httpx.Response(200, json={"id": "fixture-message"})
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        resend.httpx,
+        "Client",
+        lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs),
+    )
+
+    assert notifications.send_once()
+    row = client.get("/api/v1/notifications").json()[0]
+    assert row["status"] == "retry" and row["error"] == "Resend rate limited (429)"
+    assert not notifications.send_once()
+    with transaction() as conn:
+        assert conn.execute("""
+            SELECT next_retry >= now() + interval '19 minutes' AS honoured FROM notification_outbox
+        """).fetchone()["honoured"]
+        conn.execute("UPDATE notification_outbox SET next_retry=now()")
+    assert notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "accepted"
+    assert [req.headers["Idempotency-Key"] for req in requests] == [
+        requests[0].headers["Idempotency-Key"]
+    ] * 2
+    assert requests[0].content == requests[1].content
+
+
+def test_resend_never_sends_synthetic_outbox_rows(client, monkeypatch):
+    from dataclasses import replace
+
+    from app import alerts, notifications
+
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+    monkeypatch.setattr(
+        notifications,
+        "settings",
+        replace(
+            notifications.settings,
+            mode="real",
+            email_provider="resend",
+            resend_from="alerts@example.test",
+        ),
+    )
+    monkeypatch.setattr(notifications, "api_key", lambda: "fixture-key")
+    monkeypatch.setattr(
+        notifications, "send_resend", lambda *_: pytest.fail("Demo row reached Resend")
+    )
+    payload = watch_payload()
+    payload["rules"]["target"] = 100000
+    create(client, payload)
+    drain()
+    assert notifications.send_once()
+    assert client.get("/api/v1/notifications").json()[0]["status"] == "suppressed"

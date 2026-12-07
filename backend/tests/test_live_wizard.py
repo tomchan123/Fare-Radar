@@ -151,3 +151,21 @@ def test_wizard_refuses_to_overlap_another_update(tmp_path, monkeypatch):
         with pytest.raises(live.WizardError, match="Another FareRadar live setup"):
             wizard.run(unattended=True)
     assert not calls
+
+
+def test_live_update_mounts_resend_key_when_configured(tmp_path, monkeypatch):
+    wizard = live.LiveWizard(tmp_path)
+    directory = tmp_path / ".secrets"
+    directory.mkdir()
+    monkeypatch.delenv("FARE_SECRETS_DIR", raising=False)
+    for name in (*live.PASSWORD_FILES, "serpapi_key", "resend_api_key"):
+        (directory / name).write_text(f"fixture {name}")
+    calls = mock_docker(monkeypatch, wizard, volume=True)
+
+    wizard.run(unattended=True)
+
+    args, env, _ = next(call for call in calls if "up" in call[0])
+    assert "compose.resend.yml" in args
+    assert env["RESEND_KEY_REVISION"] == str((directory / "resend_api_key").stat().st_mtime_ns)
+    assert "fixture resend_api_key" not in env.values()
+    assert S_IMODE((directory / "resend_api_key").stat().st_mode) == 0o600

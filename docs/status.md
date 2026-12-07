@@ -6,14 +6,14 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Reworked the README for public use and expanded ignore rules for local configuration, private keys, and database artifacts. Gitleaks found no credential matches in the tracked files or Git history. The public history retains project attribution and omits local machine inventory.
+Added Resend as an optional live notification transport. The live wizard mounts a configured Resend key in the worker. Delivery uses the existing leased outbox, stable idempotency keys and rate-limit retries. All 53 backend tests passed, and an isolated live-mode worker booted with the Resend Compose override and dummy credentials. No live email was sent during verification.
 
 ## Milestones
 
 | Milestone | Status |
 | --- | --- |
 | Foundation | FastAPI, React, PostgreSQL, three Alembic migrations, owner bootstrap, login/CSRF, private Compose network, pinned image and dependency versions, and GitHub Actions workflow. |
-| Vertical slice | Home watch widget, searchable airport catalogue, exact and flexible targets, shared scheduling, mock collection, immutable observations, filtering, history, alerts, leased outbox, and Mailpit. |
+| Vertical slice | Home watch widget, searchable airport catalogue, exact and flexible targets, shared scheduling, mock collection, immutable observations, filtering, history, alerts, leased outbox, Mailpit, and optional Resend delivery. |
 | Live provider proof | SerpApi implemented. Authorised live verification, including monitoring and storage permissions and approved retention enforcement, remains pending. See the provider matrix. |
 | Reliability | Retry-After, transient backoff and circuit state, heartbeat recovery, quota and storage gates, stale coverage, provider controls, and encrypted backup/restore scripts. |
 | Host optimisation | Short ARM development benchmark and resource limits verified. The target Intel laptop, its macOS compatibility, memory pressure, battery/sleep behaviour and sustained load still need on-device validation. |

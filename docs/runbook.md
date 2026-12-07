@@ -36,6 +36,22 @@ For credential rotation, schedule downtime, change the database role password in
 
 Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATABASE_URL`, and run `PYTHONPATH=backend uv run --locked python backend/tests/benchmark.py`. It creates 20 exact targets and a second synthetic fixture provider, processes 40 searches, and reports API latency, queue wait, database growth and peak Python RSS. Capture `docker stats`, VM allocation, swap and thermals during a separate Compose run on the target Intel Mac, including a sleep/wake cycle.
 
+## Resend email delivery
+
+1. Verify your sending domain in Resend and create a sending-only API key for it. [Resend domains](https://resend.com/docs/dashboard/domains/introduction) · [API key permissions](https://resend.com/changelog/new-api-key-permissions)
+2. Save the key in `.secrets/resend_api_key` with mode 0600. If your live deployment uses `FARE_SECRETS_DIR`, save it in that directory.
+3. Set the sender in your ignored repository-root `.env` file:
+
+   ```dotenv
+   RESEND_FROM="FareRadar <alerts@your-domain.example>"
+   ```
+
+4. Run `make live-update` for an existing live installation, or `make live` for first setup. The wizard includes the Resend override when it finds the key. To rotate the key, replace the file and run `make live-update` again.
+
+For manual Compose deployments, append `-f compose.resend.yml` to your live Compose command. For a native worker, set `EMAIL_PROVIDER=resend`, `RESEND_FROM` and `RESEND_API_KEY_FILE` (or `RESEND_API_KEY`) in the worker environment.
+
+The notifications page records acceptance by Resend. Failed entries show an HTTP status where available. FareRadar reuses a delivery key on retries and honors the provider’s rate-limit delay. Demo alerts use the local SMTP configuration. SerpApi quotes with unverified fees remain visible in history and are excluded from verified fare-change alerts. [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
 ## SerpApi live setup
 
 Use the API key from an active SerpApi Free account. FareRadar checks the account plan and available quota before searching. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)
