@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { precision, request, Session, Watch, WatchInput } from './api'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { precision, request, Session, Trip, Watch, WatchInput } from './api'
 
 function Field({ name, label, children, ...props }: {
   name: string; label: string; children?: ReactNode;
@@ -19,7 +19,8 @@ const ternary = [
 ] as const
 
 export default function WatchForm({ existing, session }: { existing?: Watch; session: Session }) {
-  const trip = existing?.request.request
+  const state = useLocation().state as { draft?: Trip } | null
+  const trip = existing?.request.request ?? state?.draft
   const filters = existing?.filters
   const rules = existing?.rules
   const [busy, setBusy] = useState(false)

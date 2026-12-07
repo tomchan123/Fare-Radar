@@ -18,6 +18,7 @@ Code = Annotated[
     str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"(?i)^[A-Z0-9]{2,3}$")
 ]
 CodeList = Annotated[set[Code], Field(max_length=24)]
+MAX_ADVANCE_DAYS = 365
 
 
 def now() -> datetime:
@@ -168,13 +169,12 @@ class Watch(Contract):
 
     def targets(self) -> tuple[list[SearchRequest], int]:
         first_day = today()
-        if self.request.departure < first_day or self.request.departure > first_day + timedelta(
-            days=365
-        ):
+        last_day = first_day + timedelta(days=MAX_ADVANCE_DAYS)
+        if not first_day <= self.request.departure <= last_day:
             raise ValueError("Departure must be within the coming year")
         if self.flex_return and not self.request.return_date:
             raise ValueError("Flexible return dates require a return trip")
-        if self.request.return_date and self.request.return_date > first_day + timedelta(days=365):
+        if self.request.return_date and self.request.return_date > last_day:
             raise ValueError("Return must be within the coming year")
         offsets = product(
             range(-self.flex_departure, self.flex_departure + 1),
@@ -187,8 +187,8 @@ class Watch(Contract):
             back = self.request.return_date
             if back:
                 back += timedelta(days=return_offset)
-            if first_day <= departure <= first_day + timedelta(days=365) and (
-                back is None or departure <= back <= first_day + timedelta(days=365)
+            if first_day <= departure <= last_day and (
+                back is None or departure <= back <= last_day
             ):
                 targets.append(
                     self.request.model_copy(update={"departure": departure, "return_date": back})

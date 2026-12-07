@@ -6,7 +6,7 @@ test('owner creates, collects, edits and deletes a watch', async ({ page }) => {
   await page.getByLabel('Password', { exact: true }).fill(process.env.FARERADAR_E2E_PASSWORD ?? 'temporary test password')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByText('Demo mode · Fares are synthetic')).toBeVisible()
-  await page.getByRole('link', { name: 'New watch' }).click()
+  await page.getByRole('link', { name: 'Advanced options' }).click()
   await page.getByLabel('Origin airport').fill('ADL')
   await page.getByLabel('Destination airport').fill('MEL')
   const travel = new Date()

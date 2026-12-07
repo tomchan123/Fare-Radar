@@ -6,14 +6,14 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Added the SerpApi adapter, source timestamps and cache deduplication, account-verified quota reservations, one optional manual return lookup, and dashboard provenance. Added a fixture mode with synthetic HTTP responses. All 32 Python tests, two frontend tests, Ruff, mypy, and the frontend build passed. An isolated Compose fixture deployment collected Google Flights quotes through the worker and exposed them in watch history.
+The home page now creates watches through a route-and-date widget. Airport results accept city, name and IATA searches. The calendar supports one-way and return dates with keyboard navigation. The advanced form receives the route, dates and traveller defaults as a draft. Verification passed across 35 Python tests, four frontend unit tests, and three Chrome end-to-end tests. The desktop widget and mobile calendar were checked visually.
 
 ## Milestones
 
 | Milestone | Status |
 | --- | --- |
 | Foundation | FastAPI, React, PostgreSQL, three Alembic migrations, owner bootstrap, login/CSRF, private Compose network, pinned image and dependency versions, and GitHub Actions workflow. |
-| Vertical slice | Watches, exact and flexible targets, shared scheduling, mock collection, immutable observations, filtering, history, alerts, leased outbox, and Mailpit. |
+| Vertical slice | Home watch widget, searchable airport catalogue, exact and flexible targets, shared scheduling, mock collection, immutable observations, filtering, history, alerts, leased outbox, and Mailpit. |
 | Live provider proof | SerpApi implemented. Authorised live verification, including monitoring and storage permissions and approved retention enforcement, remains pending. See the provider matrix. |
 | Reliability | Retry-After, transient backoff and circuit state, heartbeat recovery, quota and storage gates, stale coverage, provider controls, and encrypted backup/restore scripts. |
 | Host optimisation | Short ARM development benchmark and resource limits verified. The target Intel laptop, its macOS compatibility, memory pressure, battery/sleep behaviour and sustained load still need on-device validation. |

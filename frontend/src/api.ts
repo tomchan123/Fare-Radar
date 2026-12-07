@@ -1,4 +1,5 @@
-export type Session = { email: string; timezone: string; currency: string; mode: string; csrf: string }
+export type Session = { email: string; timezone: string; currency: string; mode: string; csrf: string; first_travel_date: string; last_travel_date: string }
+export type Airport = { code: string; name: string; city: string; country: string }
 export type Trip = {
   origin: string; destination: string; departure: string; return_date: string | null;
   adults: number; children: number; infants: number; cabin: string; currency: string; market: string;
@@ -65,9 +66,10 @@ export function useCredentials(session: Session | null) {
   csrf = session?.csrf ?? ''
 }
 
-export async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/v1' + path, {
     method,
+    signal,
     headers: {
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(method !== 'GET' && csrf ? { 'X-CSRF-Token': csrf } : {}),

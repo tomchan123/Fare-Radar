@@ -9,16 +9,17 @@ from urllib.parse import urlsplit
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.airports import Airport, search_airports
 from app.config import settings
 from app.db import transaction
-from app.domain import Watch
+from app.domain import MAX_ADVANCE_DAYS, Watch, today
 from app.forecast import forecast
 from app.pipeline import PROVIDERS, available_budget, disk_usage, dispatch, guarantee_mode
 from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
@@ -147,9 +148,28 @@ class WatchEdit(BaseModel):
     watch: Watch
 
 
+def session_details(user, csrf):
+    first_day = today()
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "timezone": user["timezone"],
+        "mode": settings.mode,
+        "currency": settings.currency,
+        "csrf": csrf,
+        "first_travel_date": first_day,
+        "last_travel_date": first_day + timedelta(days=MAX_ADVANCE_DAYS),
+    }
+
+
 @router.get("/session")
 def session(user: Owner):
-    return {**user, "mode": settings.mode, "currency": settings.currency}
+    return session_details(user, user["csrf"])
+
+
+@router.get("/airports")
+def airports(user: Owner, q: Annotated[str, Query(min_length=2, max_length=64)]) -> list[Airport]:
+    return search_airports(q)
 
 
 @router.post("/session")
@@ -199,14 +219,7 @@ def login(credentials: Credentials, request: Request, response: Response):
         samesite="strict",
         secure=settings.secure_cookie,
     )
-    return {
-        "id": user["id"],
-        "email": user["email"],
-        "timezone": user["timezone"],
-        "mode": settings.mode,
-        "currency": settings.currency,
-        "csrf": csrf,
-    }
+    return session_details(user, csrf)
 
 
 @router.delete("/session", status_code=204)

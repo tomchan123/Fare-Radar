@@ -535,3 +535,22 @@ def test_exhausted_serpapi_snapshot_blocks_even_account_lookup(client):
             conn.execute("SELECT sum(outbound_requests) AS n FROM daily_usage").fetchone()["n"]
             is None
         )
+
+
+def test_airport_search_requires_session_and_returns_valid_watch_codes(client):
+    with TestClient(app) as guest:
+        assert guest.get("/api/v1/airports", params={"q": "Adelaide"}).status_code == 401
+
+    response = client.get("/api/v1/airports", params={"q": "Adelaide"})
+    assert response.status_code == 200
+    airport = response.json()[0]
+    assert airport["code"] == "ADL"
+    assert airport["city"] == "Adelaide"
+    assert client.get("/api/v1/airports", params={"q": "x" * 65}).status_code == 422
+    window = client.get("/api/v1/session").json()
+    assert window["first_travel_date"] == today().isoformat()
+    payload = watch_payload()
+    payload["request"]["origin"] = airport["code"]
+    payload["request"]["departure"] = window["last_travel_date"]
+    watch = create(client, payload)
+    assert watch["request"]["request"]["departure"] == window["last_travel_date"]

@@ -3,13 +3,12 @@
 import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from functools import cache
 from typing import Literal, TypedDict
 from zoneinfo import ZoneInfo
 
-import airportsdata
 from babel.numbers import get_currency_precision
 
+from app.airports import airport_data
 from app.domain import Offer, SearchRequest, SearchResult, Segment, fingerprint, now
 
 CABIN_CLASSES = {"economy": 1, "premium_economy": 2, "business": 3, "first": 4}
@@ -54,11 +53,6 @@ def search_parameters(request: SearchRequest) -> dict[str, str | int]:
             raise ValueError("SerpApi supports exact stop limits of zero, one or two")
         parameters["stops"] = filters.maximum_stops + 1
     return parameters
-
-
-@cache
-def airport_data():
-    return airportsdata.load("IATA")
 
 
 def airport_zone(code: str) -> ZoneInfo:

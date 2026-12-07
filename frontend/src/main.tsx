@@ -4,6 +4,7 @@ import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } f
 import { ApiError, History, Job, Notification, OfferResponse, Operations, Session, Watch, localDate, money,
   providerName, request, statusLabel, useCredentials } from './api'
 import WatchForm from './WatchForm'
+import WatchWidget from './WatchWidget'
 import './style.css'
 
 const HistoryChart = lazy(() => import('./HistoryChart'))
@@ -56,13 +57,10 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 function WatchList({ session }: { session: Session }) {
   const [page, setPage] = useState(0)
   const result = useLoad<Watch[]>('/watches?limit=20&offset=' + page * 20)
-  return <><div className="page-heading"><div><h1>Flight watches</h1>
-    <p className="muted">Track fares for the trips you’re planning.</p></div>
-    <Link className="primary" to="/watches/new">+ New watch</Link></div>
-    <Load result={result}>{watches => watches.length === 0 ? <section className="panel empty">
-      <span className="radar" aria-hidden="true"><i /></span><h2>{page === 0 ? 'Your first watch starts here' : 'No more watches'}</h2>
-      {page === 0 && <p className="muted">Choose a route and travel dates to start recording fares.</p>}
-      {page === 0 && <Link to="/watches/new" className="secondary">Create a watch</Link>}
+  return <><WatchWidget session={session} />
+    <h2 className="watch-list-title">Flight watches</h2>
+    <Load result={result}>{watches => watches.length === 0 ? <section className="panel watch-list-empty">
+      <p className="muted">{page === 0 ? 'No watches yet.' : 'No more watches.'}</p>
     </section> : <div className="watch-grid">{watches.map(watch => {
       const trip = watch.request.request
       return <Link className="panel watch-card" key={watch.id} to={'/watches/' + watch.id}>

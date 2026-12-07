@@ -12,7 +12,7 @@ make bootstrap EMAIL=owner@example.test
 make seed
 ```
 
-Enter a password of at least 14 characters when prompted. Open [FareRadar](http://localhost:8080) using the configured origin and sign in. Mailpit is available at [localhost:8025](http://localhost:8025). The app binds to loopback and PostgreSQL stays on an internal Docker network. Demo emails go to the test inbox. Use `make up` to start the stack without Mailpit.
+Enter a password of at least 14 characters when prompted. Open [FareRadar](http://localhost:8080) using the configured origin and sign in. The home page lets you search for airports by city, name or IATA code, choose dates, and create a watch. Advanced options carries the trip into the full form for fare filters and alerts. Mailpit is available at [localhost:8025](http://localhost:8025). The app binds to loopback and PostgreSQL stays on an internal Docker network. Demo emails go to the test inbox. Use `make up` to start the stack without Mailpit.
 
 Make creates local database credentials in `.secrets/` with restricted permissions. Docker Compose uses a named data volume. `make down` stops the app and preserves that volume. Use `docker compose -f compose.yml -f compose.dev.yml --profile dev-mail down` to stop the Mailpit profile as well.
 
