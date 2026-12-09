@@ -6,7 +6,7 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Added Resend as an optional live notification transport. The live wizard mounts a configured Resend key in the worker. Delivery uses the existing leased outbox, stable idempotency keys and rate-limit retries. All 53 backend tests passed, and an isolated live-mode worker booted with the Resend Compose override and dummy credentials. No live email was sent during verification.
+Fixed Free account detection when the SerpApi Account API reports an hourly allowance above 50. FareRadar still reserves at most ten attempts per rolling hour and checks the provider’s remaining allowance. All 55 backend tests passed, including the reported 250-per-hour account response and the local rate limit on PostgreSQL. Verification used fixtures and a disposable database.
 
 ## Milestones
 

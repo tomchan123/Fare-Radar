@@ -59,7 +59,7 @@ class Account:
                 or type(payload["plan_monthly_price"]) not in (int, float)
                 or payload["plan_monthly_price"] != 0
                 or not 0 < limit <= TOTAL_LIMIT
-                or not 0 < hourly_limit <= 50
+                or hourly_limit == 0
             ):
                 raise QuotaError("UNSUPPORTED_ACCOUNT")
             if (
