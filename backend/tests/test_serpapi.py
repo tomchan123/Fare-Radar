@@ -191,6 +191,19 @@ def test_account_verifies_free_active_renewal_and_limits():
         Account.parse(account_payload(plan_searches_left=999))
 
 
+def test_free_account_accepts_higher_reported_hourly_allowance():
+    account = Account.parse(
+        account_payload(
+            plan_name="Free Plan",
+            plan_monthly_price=0.0,
+            account_rate_limit_per_hour=250,
+            this_hour_searches=3,
+        )
+    )
+    assert account.limit == 250
+    assert account.hour_remaining == 247
+
+
 def test_explicit_empty_response_remains_distinct_from_invalid_payload():
     request = trip(provider_filters=ProviderFilters(include_airlines=("ZZ",)))
     result = asyncio.run(SerpApiProvider(fixture=True).search(request, 1))

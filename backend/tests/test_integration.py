@@ -520,6 +520,20 @@ def test_serpapi_atomic_reservation_and_manual_allowance(client):
         reserve(Account(renewal, 1, 250, 50), manual=True)
 
 
+def test_serpapi_higher_provider_allowance_keeps_local_hourly_limit(client):
+    from app.providers.serpapi_quota import Account, QuotaError, before_account, reserve
+
+    account = Account(today() + timedelta(days=15), remaining=250, limit=250, hour_remaining=250)
+    for _ in range(10):
+        reserve(account, manual=True)
+    with pytest.raises(QuotaError, match="RATE_LIMITED"):
+        reserve(account, manual=True)
+    with pytest.raises(QuotaError, match="RATE_LIMITED"):
+        before_account(manual=True)
+    with transaction() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM serpapi_reservations").fetchone()["n"] == 10
+
+
 def test_exhausted_serpapi_snapshot_blocks_even_account_lookup(client):
     from app.providers.serpapi_quota import QuotaError, before_account
 
