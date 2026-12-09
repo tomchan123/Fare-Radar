@@ -22,7 +22,7 @@ Use a Mac or Linux host with Docker Compose v2 and Python 3.10+. Run the setup w
 make live
 ```
 
-The live portal defaults to [localhost:8081](http://localhost:8081) and uses a separate database from the demo. After updating your checkout, run `make live-update` to rebuild with your existing database and settings. Run `make live` again to change the port or rotate the key.
+The live portal defaults to [localhost:8081](http://localhost:8081) and uses a separate database from the demo. To send live alert emails through Resend, follow the [Resend setup](docs/runbook.md#resend-email-delivery). After updating your checkout, run `make live-update` to rebuild with your existing database and settings. Run `make live` again to change the port or rotate the key.
 
 SerpApi searches are subject to account quotas. Quotes with unverified fees appear in history and are excluded from verified fare-change alerts. To try the SerpApi response format offline, run `SERPAPI_FIXTURE=1 make demo`. [Live setup and troubleshooting](docs/runbook.md#serpapi-live-setup)
 

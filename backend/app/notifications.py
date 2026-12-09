@@ -2,12 +2,14 @@ import smtplib
 import ssl
 from datetime import timedelta
 from email.message import EmailMessage
+from hashlib import sha256
 from uuid import uuid4
 
 from app.alerts import format_price
 from app.config import secret, settings
 from app.db import transaction
 from app.domain import now
+from app.resend import ResendDeliveryError, api_key, send_resend
 
 
 def render(row):
@@ -18,7 +20,9 @@ def render(row):
     prefix = "[Demo] " if payload["synthetic"] else ""
     email = EmailMessage()
     email["Subject"] = f"{prefix}FareRadar · {route} · {format_price(row['current'], currency)}"
-    email["From"] = settings.smtp_sender
+    email["From"] = (
+        settings.resend_from if settings.email_provider == "resend" else settings.smtp_sender
+    )
     email["To"] = row["recipient"]
     email["Message-ID"] = f"<{row['delivery_key']}@fareradar.local>"
     manage = f"{settings.app_base_url}/watches/{row['watch_id']}"
@@ -56,8 +60,22 @@ def render(row):
     return email
 
 
+def validate_email_configuration():
+    if settings.email_provider != "resend":
+        return
+    if settings.mode != "real":
+        raise ValueError("Resend delivery requires live mode")
+    if not settings.resend_from or not api_key():
+        raise ValueError("Configure RESEND_FROM and RESEND_API_KEY_FILE for Resend delivery")
+
+
 def send_once():
-    if not settings.smtp_host:
+    resend = settings.email_provider == "resend"
+    if resend:
+        key = api_key()
+        if settings.mode != "real" or not key or not settings.resend_from:
+            return False
+    elif not settings.smtp_host:
         return False
     token = uuid4()
     with transaction() as conn:
@@ -81,7 +99,7 @@ def send_once():
                 lease_until=now()+interval '5 minutes', lease_token=%s
                 FROM next WHERE o.id=next.id RETURNING o.*
             )
-            SELECT c.*, a.watch_id,a.previous,a.current,a.currency,a.reasons
+            SELECT c.*, a.watch_id,a.previous,a.current,a.currency,a.reasons,a.created_at AS alert_created_at
             FROM claimed c JOIN alert_events a ON a.id=c.alert_id
         """,
             (token,),
@@ -90,18 +108,29 @@ def send_once():
         return False
     status = "accepted"
     error = None
-    if row["attempts"] > 5:
+    retry_after = timedelta()
+    if resend and row["payload"]["synthetic"]:
+        status = "suppressed"
+    elif row["attempts"] > 5:
         status, error = "failed", "Delivery attempt limit"
     else:
         try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as relay:
-                if settings.smtp_tls:
-                    relay.starttls(context=ssl.create_default_context())
-                if settings.smtp_username:
-                    if not settings.smtp_tls:
-                        raise ValueError("SMTP authentication requires TLS")
-                    relay.login(settings.smtp_username, secret("SMTP_PASSWORD"))
-                relay.send_message(render(row))
+            if resend:
+                fingerprint = f"{row['delivery_key']}:{row['alert_created_at'].timestamp():.6f}"
+                send_resend(render(row), key, sha256(fingerprint.encode()).hexdigest())
+            else:
+                with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as relay:
+                    if settings.smtp_tls:
+                        relay.starttls(context=ssl.create_default_context())
+                    if settings.smtp_username:
+                        if not settings.smtp_tls:
+                            raise ValueError("SMTP authentication requires TLS")
+                        relay.login(settings.smtp_username, secret("SMTP_PASSWORD"))
+                    relay.send_message(render(row))
+        except ResendDeliveryError as exc:
+            status = "retry" if exc.retryable and row["attempts"] < 5 else "failed"
+            error = str(exc)
+            retry_after = exc.retry_after or timedelta()
         except (OSError, smtplib.SMTPException, ValueError) as exc:
             code = getattr(exc, "smtp_code", None)
             if isinstance(exc, smtplib.SMTPRecipientsRefused):
@@ -118,7 +147,7 @@ def send_once():
             (
                 status,
                 error,
-                now() + timedelta(minutes=5 ** row["attempts"]),
+                now() + max(timedelta(minutes=5 ** row["attempts"]), retry_after),
                 status,
                 row["id"],
                 token,

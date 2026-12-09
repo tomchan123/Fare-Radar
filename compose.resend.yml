@@ -1,0 +1,14 @@
+services:
+  worker:
+    networks: [private, web]
+    labels:
+      org.fareradar.resend-key-revision: "${RESEND_KEY_REVISION:-}"
+    environment:
+      EMAIL_PROVIDER: resend
+      RESEND_FROM: "${RESEND_FROM:?Set RESEND_FROM to your verified email sender}"
+      RESEND_API_KEY_FILE: /run/secrets/resend_api_key
+    secrets: [resend_api_key]
+
+secrets:
+  resend_api_key:
+    file: ${FARE_SECRETS_DIR:-.secrets}/resend_api_key

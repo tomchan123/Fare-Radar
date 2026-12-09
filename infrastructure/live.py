@@ -272,7 +272,7 @@ class LiveWizard:
             "SERPAPI_KEY_REVISION": str(key_file.stat().st_mtime_ns),
             "BUILDKIT_PROGRESS": "plain",
         }
-        compose = (
+        compose: tuple[str, ...] = (
             "compose",
             "--ansi",
             "never",
@@ -283,6 +283,13 @@ class LiveWizard:
             "-f",
             "compose.serpapi.yml",
         )
+        resend_key = directory / "resend_api_key"
+        if resend_key.is_file():
+            if not resend_key.read_text().strip():
+                raise WizardError("The saved Resend API key is empty.")
+            resend_key.chmod(0o600)
+            env["RESEND_KEY_REVISION"] = str(resend_key.stat().st_mtime_ns)
+            compose += ("-f", "compose.resend.yml")
         self.docker(
             *compose,
             "up",
