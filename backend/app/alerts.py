@@ -23,7 +23,7 @@ def next_delivery(timestamp, rules, zone):
     return datetime.combine(day, end, zone).replace(fold=1).astimezone(UTC)
 
 
-def alert_reasons(rules, state, price, comparable, timestamp, local_date):
+def alert_reasons(rules, state, price, comparable, timestamp):
     reasons = []
     previous = state["last_price"]
     baseline = state["last_notified"]
@@ -47,12 +47,10 @@ def alert_reasons(rules, state, price, comparable, timestamp, local_date):
             reasons.append("Percentage fare change")
     if rules.historical_low and state["historic_low"] is not None and price < state["historic_low"]:
         reasons.append("New historical low")
-    if rules.digest and state["last_digest_date"] != local_date:
-        reasons.append("Daily digest")
     if state["last_alert_at"] and timestamp - state["last_alert_at"] < timedelta(
         hours=rules.cooldown_hours
     ):
-        reasons = [reason for reason in reasons if reason == "Daily digest"]
+        reasons = []
     return reasons, armed
 
 
@@ -81,7 +79,7 @@ def evaluate_watch(conn, run, watch):
         INSERT INTO watch_state (watch_id,revision) VALUES (%s,%s)
         ON CONFLICT (watch_id) DO UPDATE SET revision=EXCLUDED.revision, last_price=NULL,
         last_target=NULL, last_provider=NULL, last_notified=NULL, historic_low=NULL,
-        last_alert_at=NULL, armed=true, evaluated_run=0, last_digest_date=NULL,
+        last_alert_at=NULL, armed=true, evaluated_run=0,
         pending_drop_price=NULL, pending_drop_run=NULL
         WHERE watch_state.revision <> EXCLUDED.revision
     """,
@@ -98,6 +96,11 @@ def evaluate_watch(conn, run, watch):
         s["latest_id"] == run["id"] and not s["stale"] and not s["indicative"] for s in states
     ):
         return
+    timestamp = now()
+    zone = ZoneInfo(watch["timezone"])
+    rules = AlertRules.model_validate(watch["rules"])
+    queue_daily_update(conn, run, watch, state, rules, offers, complete, timestamp, zone)
+
     offer = next(
         (
             item
@@ -105,7 +108,7 @@ def evaluate_watch(conn, run, watch):
             if not item["stale"]
             and not item["indicative"]
             and item["attributes"].get("itinerary_complete", True)
-            and item["attributes"]["fees_complete"]
+            and item["attributes"].get("fees_complete")
         ),
         None,
     )
@@ -135,59 +138,22 @@ def evaluate_watch(conn, run, watch):
             (price, offer["run_id"], watch_id),
         )
         return
-    timestamp = now()
-    zone = ZoneInfo(watch["timezone"])
-    local_date = timestamp.astimezone(zone).date()
-    rules = AlertRules.model_validate(watch["rules"])
-    reasons, armed = alert_reasons(rules, state, price, prior_fresh, timestamp, local_date)
+    reasons, armed = alert_reasons(rules, state, price, prior_fresh, timestamp)
     baseline = state["last_notified"] or price
     if reasons:
         comparison = previous
         if "Absolute fare change" in reasons or "Percentage fare change" in reasons:
             comparison = state["last_notified"]
-        conn.execute(
-            """
-            INSERT INTO alert_events (watch_id, revision, event_key, observation_id, previous, current, currency, reasons)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
-        """,
-            (
-                watch_id,
-                revision,
-                f"{watch_id}:{revision}:{run['id']}",
-                offer["id"],
-                comparison,
-                price,
-                offer["currency"],
-                reasons,
-            ),
-        )
-        event = conn.execute(
-            "SELECT id FROM alert_events WHERE event_key=%s",
-            (f"{watch_id}:{revision}:{run['id']}",),
-        ).fetchone()
-        recipient = settings.demo_recipient if run["synthetic"] else watch["email"]
-        payload = {
-            "request": watch["request"]["request"],
-            "seller": offer["seller"],
-            "segments": offer["segments"],
-            "checked_at": offer["fetched_at"].isoformat(),
-            "synthetic": run["synthetic"],
-            "booking_url": offer["booking_url"],
-            "partial": not complete,
-        }
-        conn.execute(
-            """
-            INSERT INTO notification_outbox (alert_id,delivery_key,recipient,payload,next_retry,status)
-            VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
-        """,
-            (
-                event["id"],
-                f"fareradar-{event['id']}",
-                recipient,
-                Jsonb(payload),
-                next_delivery(timestamp, rules, zone),
-                "queued" if recipient else "suppressed",
-            ),
+        queue_fare_email(
+            conn,
+            watch,
+            run,
+            offer,
+            reasons,
+            comparison,
+            not complete,
+            f"{watch_id}:{revision}:{run['id']}",
+            next_delivery(timestamp, rules, zone),
         )
         baseline = price
         if "Target reached" in reasons:
@@ -196,7 +162,7 @@ def evaluate_watch(conn, run, watch):
         """
         UPDATE watch_state SET last_price=%s, last_target=%s, last_provider=%s,
         last_notified=%s, historic_low=least(historic_low,%s), armed=%s,
-        last_alert_at=coalesce(%s,last_alert_at), last_digest_date=coalesce(%s,last_digest_date),
+        last_alert_at=coalesce(%s,last_alert_at),
         pending_drop_price=NULL, pending_drop_run=NULL WHERE watch_id=%s
     """,
         (
@@ -207,8 +173,89 @@ def evaluate_watch(conn, run, watch):
             price,
             armed,
             timestamp if reasons else None,
-            local_date if "Daily digest" in reasons else None,
             watch_id,
+        ),
+    )
+
+
+def queue_daily_update(conn, run, watch, state, rules, offers, complete, timestamp, zone):
+    day = run["fetched_at"].astimezone(zone).date()
+    last_day = state["last_digest_date"]
+    if not rules.digest or (last_day is not None and day <= last_day):
+        return
+
+    offer = min(
+        (
+            item
+            for item in offers
+            if not item["stale"]
+            and not item["indicative"]
+            and item["fetched_at"].astimezone(zone).date() == day
+        ),
+        key=lambda item: (not item["attributes"].get("itinerary_complete", True), item["price"]),
+        default=None,
+    )
+    if offer is None:
+        return
+    queue_fare_email(
+        conn,
+        watch,
+        run,
+        offer,
+        ["Daily price update"],
+        None,
+        not complete,
+        f"{watch['id']}:{watch['revision']}:daily:{day}",
+        next_delivery(timestamp, rules, zone),
+    )
+    conn.execute(
+        "UPDATE watch_state SET last_digest_date=%s WHERE watch_id=%s",
+        (day, watch["id"]),
+    )
+
+
+def queue_fare_email(conn, watch, run, offer, reasons, comparison, partial, event_key, send_at):
+    conn.execute(
+        """
+        INSERT INTO alert_events (watch_id, revision, event_key, observation_id, previous, current, currency, reasons)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+        """,
+        (
+            watch["id"],
+            watch["revision"],
+            event_key,
+            offer["id"],
+            comparison,
+            offer["price"],
+            offer["currency"],
+            reasons,
+        ),
+    )
+    event = conn.execute("SELECT id FROM alert_events WHERE event_key=%s", (event_key,)).fetchone()
+    recipient = settings.demo_recipient if run["synthetic"] else watch["email"]
+    payload = {
+        "request": watch["request"]["request"],
+        "seller": offer["seller"],
+        "segments": offer["segments"],
+        "checked_at": offer["fetched_at"].isoformat(),
+        "synthetic": run["synthetic"],
+        "booking_url": offer["booking_url"],
+        "partial": partial,
+        "outbound_only": not offer["attributes"].get("itinerary_complete", True),
+        "fees_unverified": not offer["attributes"].get("fees_complete"),
+    }
+    conn.execute(
+        """
+        INSERT INTO notification_outbox (alert_id,delivery_key,recipient,payload,next_retry,status)
+        VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+        """,
+        (
+            event["id"],
+            f"fareradar-{event['id']}",
+            recipient,
+            Jsonb(payload),
+            send_at,
+            "queued" if recipient else "suppressed",
         ),
     )
 

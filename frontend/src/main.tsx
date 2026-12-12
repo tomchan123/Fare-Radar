@@ -4,6 +4,7 @@ import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } f
 import { ApiError, History, Job, Notification, OfferResponse, Operations, Session, Watch, localDate, money,
   providerName, request, statusLabel, useCredentials } from './api'
 import MatchingOffers from './MatchingOffers'
+import ResendSettings, { ResendStatus } from './ResendSettings'
 import { airlineSeries, carrierNames } from './flightTable'
 import WatchForm from './WatchForm'
 import WatchWidget from './WatchWidget'
@@ -234,7 +235,13 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
 function Notifications({ session }: { session: Session }) {
   const [page, setPage] = useState(0)
   const result = useLoad<Notification[]>('/notifications?limit=25&offset=' + page * 25)
-  return <><h1>Notifications</h1><section className="panel section"><Load result={result}>{rows => rows.length ?
+  const email = useLoad<ResendStatus>('/notifications/resend')
+  return <><h1>Notifications</h1>
+    <section className="panel section"><h2>Email delivery</h2>
+      <Load result={email}>{initial => <ResendSettings initial={initial} />}</Load>
+      <p className="muted email-settings-hint">Enable Daily price emails when creating or editing a watch. A watch sends one update on days when a fresh matching fare is collected.</p>
+    </section>
+    <section className="panel section"><h2>Delivery history</h2><Load result={result}>{rows => rows.length ?
     <div className="table-wrap"><table><thead><tr><th>Watch</th><th>Alert</th><th>Fare</th><th>Created</th><th>Delivery</th></tr></thead><tbody>
       {rows.map(row => <tr key={row.id}><td><Link to={'/watches/' + row.watch_id}>Watch {row.watch_id}</Link></td>
         <td>{row.reasons.join(', ')}</td><td>{money(row.current, row.currency)}</td><td>{localDate(row.created_at, session.timezone)}</td>

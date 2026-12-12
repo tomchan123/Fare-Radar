@@ -19,7 +19,7 @@ const ternary = [
 ] as const
 
 export default function WatchForm({ existing, session }: { existing?: Watch; session: Session }) {
-  const state = useLocation().state as { draft?: Trip } | null
+  const state = useLocation().state as { draft?: Trip; digest?: boolean } | null
   const trip = existing?.request.request ?? state?.draft
   const filters = existing?.filters
   const rules = existing?.rules
@@ -134,7 +134,7 @@ export default function WatchForm({ existing, session }: { existing?: Watch; ses
           <label className="check"><input name="initial_target" type="checkbox" defaultChecked={rules?.initial_target ?? true} /> Alert on the first fare at or below target</label>
           <label className="check"><input name="historical_low" type="checkbox" defaultChecked={rules?.historical_low} /> New historical lows</label>
           <label className="check"><input name="increases" type="checkbox" defaultChecked={rules?.increases} /> Comparable price increases</label>
-          <label className="check"><input name="digest" type="checkbox" defaultChecked={rules?.digest} /> Daily digest when a qualifying fare is checked</label>
+          <label className="check"><input name="digest" type="checkbox" defaultChecked={rules?.digest ?? state?.digest} /> Daily price emails</label>
         </div>
       </section>
       {error && <p className="error" role="alert">{error}</p>}

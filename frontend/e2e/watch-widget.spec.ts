@@ -47,6 +47,7 @@ test('home widget creates a return watch from searchable airports and keyboard c
 
   await page.getByRole('combobox', { name: 'Adults' }).selectOption('2')
   await page.getByRole('combobox', { name: 'Cabin' }).selectOption('business')
+  await page.getByRole('checkbox', { name: 'Daily price emails' }).check()
   const creation = page.waitForResponse(r => r.url().endsWith('/api/v1/watches') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Create watch' }).click()
   const created = await (await creation).json()
@@ -55,6 +56,7 @@ test('home widget creates a return watch from searchable airports and keyboard c
     departure: departure.toISOString().slice(0, 10),
     return_date: returnDate.toISOString().slice(0, 10),
   })
+  expect(created.rules.digest).toBe(true)
   await expect(page.getByRole('heading', { name: 'ADL → HKG' })).toBeVisible()
   await page.getByRole('link', { name: 'All watches' }).click()
   const card = page.locator('a[href="/watches/' + created.id + '"]')

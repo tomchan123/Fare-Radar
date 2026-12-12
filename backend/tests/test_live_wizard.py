@@ -166,6 +166,8 @@ def test_live_update_mounts_resend_key_when_configured(tmp_path, monkeypatch):
 
     args, env, _ = next(call for call in calls if "up" in call[0])
     assert "compose.resend.yml" in args
+    assert "compose.email-settings.yml" in args
+    assert S_IMODE((directory / "email-settings").stat().st_mode) == 0o700
     assert env["RESEND_KEY_REVISION"] == str((directory / "resend_api_key").stat().st_mtime_ns)
     assert "fixture resend_api_key" not in env.values()
     assert S_IMODE((directory / "resend_api_key").stat().st_mode) == 0o600

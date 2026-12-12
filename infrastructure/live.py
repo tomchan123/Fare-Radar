@@ -255,6 +255,9 @@ class LiveWizard:
         directory = (self.root / settings.secrets_dir).resolve()
         directory.mkdir(mode=0o700, exist_ok=True, parents=True)
         ensure_passwords(directory, has_volume)
+        email_directory = directory / "email-settings"
+        email_directory.mkdir(mode=0o700, exist_ok=True)
+        email_directory.chmod(0o700)
         key_file = save_api_key(directory, editing, not unattended)
         write_private(self.state, json.dumps(asdict(settings), indent=2) + "\n")
 
@@ -282,6 +285,8 @@ class LiveWizard:
             "compose.yml",
             "-f",
             "compose.serpapi.yml",
+            "-f",
+            "compose.email-settings.yml",
         )
         resend_key = directory / "resend_api_key"
         if resend_key.is_file():

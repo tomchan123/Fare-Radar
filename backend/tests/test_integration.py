@@ -465,6 +465,7 @@ def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeyp
     monkeypatch.setattr(SerpApiProvider, "search", same_quote)
     payload = watch_payload()
     payload["filters"] = {"include_airlines": ["QF", "SQ"], "maximum_stops": 0}
+    payload["rules"] = {"digest": True, "target": 100000}
     watch = create(client, payload)
     with transaction() as conn:
         assert conn.execute("SELECT request FROM search_targets").fetchone()["request"][
@@ -487,9 +488,13 @@ def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeyp
     assert result["coverage"][0]["status"] == "CACHED_RESULT"
     assert result["offers"][0]["stale"] is False
     assert [point["price"] for point in client.get(path + "/history").json()] == [96000, None]
-    assert client.get("/api/v1/notifications").json() == []
+    [update] = client.get("/api/v1/notifications").json()
+    assert update["reasons"] == ["Daily price update"] and update["current"] == 96000
     with transaction() as conn:
         assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 2
+        assert conn.execute("SELECT payload FROM notification_outbox").fetchone()["payload"][
+            "fees_unverified"
+        ]
 
 
 def test_serpapi_atomic_reservation_and_manual_allowance(client):
@@ -669,3 +674,120 @@ def test_resend_never_sends_synthetic_outbox_rows(client, monkeypatch):
     drain()
     assert notifications.send_once()
     assert client.get("/api/v1/notifications").json()[0]["status"] == "suppressed"
+
+
+def test_daily_price_email_only_once_per_local_day_with_unchanged_fare(client, monkeypatch):
+    from dataclasses import replace
+
+    from app import alerts, pipeline, watches
+
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+    search = MockProvider.search
+
+    async def unchanged(self, request, sequence):
+        return await search(self, request, 1)
+
+    monkeypatch.setattr(MockProvider, "search", unchanged)
+    payload = watch_payload()
+    payload["rules"] = {"digest": True}
+    watch = create(client, payload)
+    path = f"/api/v1/watches/{watch['id']}"
+    drain()
+
+    def collect():
+        ready_again()
+        assert client.post(path + "/refresh").status_code == 202
+        drain()
+
+    collect()
+    [first] = client.get("/api/v1/notifications").json()
+    assert first["reasons"] == ["Daily price update"] and first["status"] == "queued"
+    tomorrow = alerts.now() + timedelta(days=1, hours=1)
+    for module in (alerts, pipeline, watches):
+        monkeypatch.setattr(module, "now", lambda: tomorrow)
+    collect()
+    rows = client.get("/api/v1/notifications").json()
+    assert [row["current"] for row in rows] == [96000, 96000]
+    assert all(row["reasons"] == ["Daily price update"] for row in rows)
+
+
+def test_web_resend_settings_keep_key_private_and_apply_to_worker(client, monkeypatch, tmp_path):
+    from dataclasses import replace
+    from stat import S_IMODE
+
+    from app import alerts, api, notifications
+    from app.resend import ResendDeliveryError
+
+    file = tmp_path / "resend.json"
+    url = "/api/v1/notifications/resend"
+    assert client.get(url).json()["source"] == "demo"
+    assert client.put(url, json={"sender": "fares@example.test"}).status_code == 409
+    assert TestClient(app).get(url).status_code == 401
+    monkeypatch.setattr(
+        api, "settings", replace(api.settings, mode="real", resend_settings_file=str(file))
+    )
+    monkeypatch.setattr(
+        notifications,
+        "settings",
+        replace(notifications.settings, mode="real", resend_settings_file=str(file)),
+    )
+    monkeypatch.setattr(
+        alerts, "settings", replace(alerts.settings, demo_recipient="demo@example.test")
+    )
+
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO users (email,password_hash,timezone) VALUES (%s,%s,%s)",
+            ("other@example.test", passwords.hash("temporary test password"), "Australia/Adelaide"),
+        )
+    with TestClient(app) as other:
+        login = other.post(
+            "/api/v1/session",
+            json={
+                "email": "other@example.test",
+                "password": "temporary test password",
+            },
+        )
+        other.headers["X-CSRF-Token"] = login.json()["csrf"]
+        assert other.get(url).status_code == 403
+        assert other.put(url, json={"sender": "other@example.test"}).status_code == 403
+
+    body = {"sender": "fares@example.test", "api_key": "re_" + "abc" * 6}
+    assert client.put(url, json=body, headers={"X-CSRF-Token": "invalid"}).status_code == 403
+    invalid = client.put(url, json=body | {"api_key": "invalid credential"})
+    assert invalid.status_code == 422 and "invalid credential" not in invalid.text
+    response = client.put(url, json=body)
+    assert response.json() == {"editable": True, "source": "web", "sender": "fares@example.test"}
+    assert body["api_key"] not in response.text and body["api_key"] not in client.get(url).text
+    assert S_IMODE(file.stat().st_mode) == 0o600
+
+    payload = watch_payload()
+    payload["rules"] = {"digest": True}
+    create(client, payload)
+    drain()
+    with transaction() as conn:
+        conn.execute("""
+            UPDATE notification_outbox
+            SET payload=jsonb_set(payload, '{synthetic}', 'false'), recipient='owner@example.test'
+        """)
+    sent = []
+
+    def deliver(message, key, idempotency):
+        sent.append((str(message["From"]), key, idempotency, str(message["Subject"])))
+        if len(sent) == 1:
+            raise ResendDeliveryError("Temporary error", retryable=True)
+
+    monkeypatch.setattr(notifications, "send_resend", deliver)
+    assert notifications.send_once()
+    assert client.put(url, json={"sender": "updated@example.test"}).status_code == 200
+    with transaction() as conn:
+        conn.execute("UPDATE notification_outbox SET next_retry=now()")
+    assert notifications.send_once()
+    assert sent[0] == sent[1]
+    sender, key, _, subject = sent[1]
+    assert sender == body["sender"] and key == body["api_key"] and "Daily fare update" in subject
+    assert client.delete(url).json()["source"] == "disabled"
+    assert body["api_key"] not in file.read_text()
+    assert not notifications.send_once()

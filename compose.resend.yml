@@ -1,4 +1,8 @@
 services:
+  api:
+    environment:
+      EMAIL_PROVIDER: resend
+      RESEND_FROM: "${RESEND_FROM:?Set RESEND_FROM to your verified email sender}"
   worker:
     networks: [private, web]
     labels:

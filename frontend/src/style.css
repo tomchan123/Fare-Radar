@@ -122,6 +122,10 @@ body:has(.offer-filter-drawer[open]) { overflow: hidden; }
 .offer-sparkline { display: block; width: 85px; height: 30px; color: var(--green); }
 .offer-method { margin-top: 5px; font-size: .82rem; color: var(--muted); }
 .offer-method p + p { margin-top: 7px; }
+.email-settings form { display: grid; gap: 12px; max-width: 640px; margin-top: 12px; }
+.email-settings-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.email-settings-hint { margin-top: 12px; }
+.watch-digest { margin-top: 0; align-self: start; }
 .watch-form { display: grid; gap: 16px; justify-items: start; }
 .watch-form .panel { width: 100%; }
 .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }

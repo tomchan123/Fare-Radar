@@ -1,0 +1,20 @@
+x-resend-settings: &resend-settings
+  type: bind
+  source: ${FARE_SECRETS_DIR:-.secrets}/email-settings
+  target: /run/fareradar-email
+  bind:
+    create_host_path: false
+
+services:
+  api:
+    environment:
+      RESEND_SETTINGS_FILE: /run/fareradar-email/resend.json
+    volumes:
+      - *resend-settings
+  worker:
+    networks: [private, web]
+    environment:
+      RESEND_SETTINGS_FILE: /run/fareradar-email/resend.json
+    volumes:
+      - <<: *resend-settings
+        read_only: true

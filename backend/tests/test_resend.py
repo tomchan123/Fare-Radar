@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app import resend
+from app.notifications import render
 
 
 def message():
@@ -86,3 +87,43 @@ def test_key_file_takes_precedence_over_environment(monkeypatch, tmp_path):
     assert resend.api_key() == "fixture-from-file"
     key_file.unlink()
     assert resend.api_key() == ""
+
+
+def test_daily_email_identifies_outbound_price_and_unverified_fees():
+    email = render(
+        {
+            "watch_id": 2,
+            "currency": "AUD",
+            "current": 19200,
+            "previous": None,
+            "reasons": ["Daily price update"],
+            "recipient": "owner@example.test",
+            "delivery_key": "fixture-delivery",
+            "payload": {
+                "request": {
+                    "origin": "ADL",
+                    "destination": "SIN",
+                    "departure": "2027-01-01",
+                    "return_date": "2027-01-08",
+                    "adults": 1,
+                    "children": 0,
+                    "infants": 0,
+                    "cabin": "economy",
+                },
+                "synthetic": False,
+                "seller": None,
+                "segments": [],
+                "outbound_only": True,
+                "partial": True,
+                "fees_unverified": True,
+                "checked_at": "2026-12-12T00:00:00Z",
+                "booking_url": None,
+            },
+        },
+        "fares@example.test",
+    )
+    body = email.get_content()
+    assert "Daily fare update" in email["Subject"]
+    assert "Current outbound quote AUD 192.00" in body
+    assert "round-trip total are unverified" in body
+    assert "did not verify whether all fees are included" in body

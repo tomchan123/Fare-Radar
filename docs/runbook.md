@@ -38,19 +38,19 @@ Migrate a new empty PostgreSQL database named with the `_test` suffix, set `DATA
 
 ## Resend email delivery
 
-1. Verify your sending domain in Resend and create a sending-only API key for it. [Resend domains](https://resend.com/docs/dashboard/domains/introduction) · [API key permissions](https://resend.com/changelog/new-api-key-permissions)
-2. Save the key in `.secrets/resend_api_key` with mode 0600. If your live deployment uses `FARE_SECRETS_DIR`, save it in that directory.
-3. Set the sender in your ignored repository-root `.env` file:
+1. Verify your sending domain in Resend and create a sending-only API key for it. [Resend domains](https://resend.com/docs/dashboard/domains/introduction) · [Resend API keys](https://resend.com/docs/dashboard/api-keys/introduction)
+2. On an existing live installation, run `make live-update` to enable the web settings mount. New installations started with `make live` already include it.
+3. Sign in as the installation owner. In **Notifications → Email delivery**, enter the verified sender email and the API key, then select **Save Resend settings**. To rotate the key, save a replacement from the same page. Leave the key field blank to keep the saved key when changing only the sender.
 
-   ```dotenv
-   RESEND_FROM="FareRadar <alerts@your-domain.example>"
-   ```
+The worker reads changes before its next delivery attempt. **Disable Resend** removes the web-managed key and disables Resend even if a server-managed key is still present. The web configuration lives in the private `email-settings` directory under the live secrets directory. Keep any copy of that directory in protected secret storage. PostgreSQL backups do not include it.
 
-4. Run `make live-update` for an existing live installation, or `make live` for first setup. The wizard includes the Resend override when it finds the key. To rotate the key, replace the file and run `make live-update` again.
+For a manual Compose installation, create the `email-settings` directory under the deployment’s secrets directory with mode 0700 and include `-f compose.email-settings.yml` in the live Compose command. Existing server-managed Resend setups can continue using `compose.resend.yml` or the worker’s `EMAIL_PROVIDER=resend`, `RESEND_FROM` and `RESEND_API_KEY_FILE` settings. A web-saved configuration takes precedence.
 
-For manual Compose deployments, append `-f compose.resend.yml` to your live Compose command. For a native worker, set `EMAIL_PROVIDER=resend`, `RESEND_FROM` and `RESEND_API_KEY_FILE` (or `RESEND_API_KEY`) in the worker environment.
+The Notifications page records acceptance by Resend. Failed entries show an HTTP status where available. FareRadar reuses a delivery key and original sender on retries and honors the provider’s rate-limit delay. Demo alerts use local SMTP. [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
 
-The notifications page records acceptance by Resend. Failed entries show an HTTP status where available. FareRadar reuses a delivery key on retries and honors the provider’s rate-limit delay. Demo alerts use the local SMTP configuration. SerpApi quotes with unverified fees remain visible in history and are excluded from verified fare-change alerts. [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
+### Daily price emails
+
+Select **Daily price emails** when creating or editing a watch. FareRadar queues one update per watch on each day a fresh matching quote is collected, even when the fare is unchanged. The owner’s time zone determines the collection day and the watch’s quiet hours determine the earliest delivery time. An update can show a price with unverified fees or an outbound-only quote with a clear label. Verified fare-change alerts have their own rules and can also send that day.
 
 ## SerpApi live setup
 

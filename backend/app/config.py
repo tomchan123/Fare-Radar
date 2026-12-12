@@ -43,6 +43,7 @@ class Settings:
     data_budget: int = integer("DB_BUDGET_MIB", 5120, 1, 100000) * 1024 * 1024
     email_provider: str = os.getenv("EMAIL_PROVIDER", "smtp")
     resend_from: str = os.getenv("RESEND_FROM", "").strip()
+    resend_settings_file: str = os.getenv("RESEND_SETTINGS_FILE", "")
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = integer("SMTP_PORT", 587, 1, 65535)
     smtp_tls: bool = os.getenv("SMTP_TLS", "1") == "1"

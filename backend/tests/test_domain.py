@@ -118,14 +118,13 @@ def test_initial_below_target_can_require_later_crossing():
         "armed": True,
         "historic_low": None,
         "last_alert_at": None,
-        "last_digest_date": None,
     }
     timestamp = now()
-    reasons, armed = alert_reasons(rules, blank, 82900, True, timestamp, today())
+    reasons, armed = alert_reasons(rules, blank, 82900, True, timestamp)
     assert not reasons and not armed
     state = blank | {"last_price": 82900, "last_notified": 82900, "armed": armed}
-    assert alert_reasons(rules, state, 82000, True, timestamp, today()) == ([], False)
-    assert alert_reasons(rules, state, 96000, True, timestamp, today()) == ([], True)
+    assert alert_reasons(rules, state, 82000, True, timestamp) == ([], False)
+    assert alert_reasons(rules, state, 96000, True, timestamp) == ([], True)
     assert alert_reasons(
-        rules, state | {"armed": True, "last_price": 96000}, 82900, True, timestamp, today()
+        rules, state | {"armed": True, "last_price": 96000}, 82900, True, timestamp
     )[0] == ["Target reached"]

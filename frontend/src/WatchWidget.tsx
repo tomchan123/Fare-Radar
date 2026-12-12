@@ -14,6 +14,7 @@ export default function WatchWidget({ session }: { session: Session }) {
   const [returnDate, setReturnDate] = useState('')
   const [adults, setAdults] = useState(1)
   const [cabin, setCabin] = useState('economy')
+  const [digest, setDigest] = useState(false)
   const [picking, setPicking] = useState<'departure' | 'return' | null>(null)
   const [invalid, setInvalid] = useState<Field | null>(null)
   const [error, setError] = useState('')
@@ -86,7 +87,7 @@ export default function WatchWidget({ session }: { session: Session }) {
     clearError()
     setBusy(true)
     try {
-      const watch = await request<Watch>('/watches', 'POST', { request: trip })
+      const watch = await request<Watch>('/watches', 'POST', { request: trip, rules: { digest } })
       navigate('/watches/' + watch.id)
     } catch (failure) {
       setError((failure as Error).message)
@@ -150,10 +151,12 @@ export default function WatchWidget({ session }: { session: Session }) {
           </label>
         </div>
         <div className="widget-actions">
-          <Link to="/watches/new" state={{ draft: trip }}>Advanced options</Link>
+          <Link to="/watches/new" state={{ draft: trip, digest }}>Advanced options</Link>
           <button className="primary" disabled={busy}>{busy ? 'Creating…' : 'Create watch'}</button>
         </div>
       </div>
+      <label className="check watch-digest"><input type="checkbox" checked={digest}
+        onChange={event => setDigest(event.target.checked)} /> Daily price emails</label>
     </form>
     {picking && <TripCalendar
       key={picking}

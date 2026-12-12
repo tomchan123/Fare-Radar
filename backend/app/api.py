@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 
 from app.airports import Airport, search_airports
 from app.config import settings
@@ -24,6 +24,7 @@ from app.flight_prices import flight_prices
 from app.forecast import forecast
 from app.pipeline import PROVIDERS, available_budget, disk_usage, dispatch, guarantee_mode
 from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
+from app.resend_settings import InvalidResendKey, read_settings, save_settings, settings_status
 from app.watches import current_offers, history, owned_watch, save_watch
 
 
@@ -148,6 +149,11 @@ class Credentials(BaseModel):
 class WatchEdit(BaseModel):
     revision: int = Field(ge=1)
     watch: Watch
+
+
+class ResendForm(BaseModel):
+    sender: Email
+    api_key: SecretStr | None = None
 
 
 def session_details(user, csrf):
@@ -385,6 +391,47 @@ def notifications(user: Owner, limit: int = 50, offset: int = 0):
         """,
             (user["id"], min(100, max(1, limit)), max(0, offset)),
         ).fetchall()
+
+
+@router.get("/notifications/resend")
+def resend_configuration(user: Owner):
+    require_installation_owner(user)
+    try:
+        saved = read_settings(settings.resend_settings_file) if settings.mode == "real" else None
+    except (OSError, ValueError, TypeError):
+        raise error(503, "Resend settings are unavailable") from None
+    return settings_status(settings, saved)
+
+
+def require_installation_owner(user):
+    with transaction() as conn:
+        owner = conn.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()
+    if owner is None or owner["id"] != user["id"]:
+        raise error(403, "Only the installation owner can configure email delivery")
+
+
+def update_resend(user, sender: str, key: str = ""):
+    require_installation_owner(user)
+    if settings.mode != "real" or not settings.resend_settings_file:
+        raise error(409, "Web configuration for Resend is unavailable on this installation")
+    try:
+        saved = save_settings(settings.resend_settings_file, sender, key)
+    except InvalidResendKey as exc:
+        raise error(422, str(exc)) from None
+    except (OSError, ValueError, TypeError):
+        raise error(503, "Resend settings could not be saved") from None
+    return settings_status(settings, saved)
+
+
+@router.put("/notifications/resend")
+def configure_resend(form: ResendForm, user: Owner):
+    key = form.api_key.get_secret_value().strip() if form.api_key else ""
+    return update_resend(user, form.sender, key)
+
+
+@router.delete("/notifications/resend")
+def disable_resend(user: Owner):
+    return update_resend(user, "")
 
 
 @router.get("/admin/providers")
