@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Offer, OfferResponse, Segment } from './api'
-import { airlineSeries, carrierNames, filterFlights, flightRows } from './flightTable'
+import { airlineSeries, carrierLabel, carrierNames, emptyFlightFilters, filterFlights, flightRows } from './flightTable'
 
 function segment(marketing: string, departure: string, arrival: string): Segment {
   return {
@@ -42,18 +42,34 @@ describe('matching flights', () => {
   const ids = (result: typeof rows) => result.map(row => row.current.id)
 
   it('filters by any selected marketing carrier and the highest transfer count per leg', () => {
-    expect(ids(filterFlights(rows, ['QF', 'CX'], [0, 3], 'price', false))).toEqual([1, 3])
-    expect(ids(filterFlights(rows, ['SQ'], [1, 2], 'price', false))).toEqual([4, 2])
-    expect(ids(filterFlights(rows, ['SQ'], [0], 'price', false))).toEqual([])
+    expect(ids(filterFlights(rows, { ...emptyFlightFilters, airlines: ['QF', 'CX'], stops: [0, 3] }, 'price', false))).toEqual([1, 3])
+    expect(ids(filterFlights(rows, { ...emptyFlightFilters, airlines: ['SQ'], stops: [1, 2] }, 'price', false))).toEqual([4, 2])
+    expect(ids(filterFlights(rows, { ...emptyFlightFilters, airlines: ['SQ'], stops: [0] }, 'price', false))).toEqual([])
   })
 
   it('sorts each requested field in either direction and excludes the return stay from duration', () => {
-    expect(ids(filterFlights(rows, [], [], 'price', false))).toEqual([4, 2, 1, 3])
-    expect(ids(filterFlights(rows, [], [], 'departure', true))).toEqual([1, 4, 2, 3])
-    expect(ids(filterFlights(rows, [], [], 'arrival', false))).toEqual([2, 4, 1, 3])
-    expect(ids(filterFlights(rows, [], [], 'duration', false))).toEqual([4, 2, 1, 3])
+    expect(ids(filterFlights(rows, emptyFlightFilters, 'price', false))).toEqual([4, 2, 1, 3])
+    expect(ids(filterFlights(rows, emptyFlightFilters, 'departure', true))).toEqual([1, 4, 2, 3])
+    expect(ids(filterFlights(rows, emptyFlightFilters, 'arrival', false))).toEqual([2, 4, 1, 3])
+    expect(ids(filterFlights(rows, emptyFlightFilters, 'duration', false))).toEqual([4, 2, 1, 3])
     expect(rows[0].duration).toBe(240)
     expect(rows[0].points).toEqual([{ date: '2026-12-12', index: 1, price: 100 }])
+  })
+
+  it('filters by the inclusive calendar dates at each outbound airport', () => {
+    const localDeparture = { ...direct, departure: '2027-01-01T23:59:00Z', arrival: '2027-01-02T06:00:00Z',
+      departure_timezone: 'Australia/Adelaide' }
+    const local = flightRows({ ...data, offers: [quote(1, 300, [localDeparture]), ...data.offers.slice(1)] })
+    expect(local[0].departureDay).toBe('2027-01-02')
+    expect(ids(filterFlights(local, { ...emptyFlightFilters, from: '2027-01-02', through: '2027-01-02' }, 'price', false))).toEqual([1])
+    expect(ids(filterFlights(local, { ...emptyFlightFilters, through: '2027-01-01' }, 'price', false))).toEqual([4, 2, 3])
+    expect(ids(filterFlights(local, { ...emptyFlightFilters, from: '2027-01-02', airlines: ['CX'] }, 'price', false))).toEqual([])
+  })
+
+  it('uses the carrier directory for old records without provider names', () => {
+    expect(carrierLabel(new Map(), 'ZL')).toBe('Rex Airlines')
+    expect(carrierLabel(new Map([['QF', 'Qantas']]), 'QF')).toBe('Qantas')
+    expect(carrierLabel(new Map(), 'ZZ')).toBe('ZZ')
   })
 
   it('labels and colours each airline series separately', () => {

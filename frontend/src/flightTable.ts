@@ -1,10 +1,14 @@
 import { FlightTable, OfferResponse } from './api'
+import { airlineNames } from './airlineNames'
 
 export type SortKey = 'price' | 'duration' | 'departure' | 'arrival'
 export type FlightRow = ReturnType<typeof flightRows>[number]
+export type FlightFilters = { airlines: string[]; stops: number[]; from: string; through: string }
+export const emptyFlightFilters: FlightFilters = { airlines: [], stops: [], from: '', through: '' }
 
 export function flightRows(data: OfferResponse) {
   const byId = new Map(data.offers.map(offer => [offer.id, offer]))
+  const dateFormatters = new Map<string, Intl.DateTimeFormat>()
   return data.flight_table.flights.flatMap(flight => {
     const quotes = flight.offer_ids.map(id => byId.get(id)!)
     const current = quotes[0]
@@ -17,6 +21,16 @@ export function flightRows(data: OfferResponse) {
       }
     })
     const outbound = legs[0]
+    let departureDay = null
+    if (outbound) {
+      const { departure, departure_timezone: zone } = outbound.first
+      const formatter = dateFormatters.get(zone) ?? new Intl.DateTimeFormat('en-AU', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      })
+      dateFormatters.set(zone, formatter)
+      const parts = Object.fromEntries(formatter.formatToParts(new Date(departure)).map(part => [part.type, part.value]))
+      departureDay = `${parts.year}-${parts.month}-${parts.day}`
+    }
     const days = data.flight_table.week_dates
     const points = flight.week.flatMap((price, index) => price == null ? [] : [{ date: days[index], index, price }])
     return [{
@@ -26,6 +40,7 @@ export function flightRows(data: OfferResponse) {
       price: current.price,
       duration: legs.length ? legs.reduce((total, leg) => total + leg.minutes, 0) : null,
       departure: outbound ? Date.parse(outbound.first.departure) : null,
+      departureDay,
       arrival: outbound ? Date.parse(outbound.last.arrival) : null,
     }]
   })
@@ -45,10 +60,17 @@ export function carrierNames(data: OfferResponse) {
   return names
 }
 
-export function filterFlights(rows: FlightRow[], airlines: string[], stops: number[], sort: SortKey, descending: boolean) {
+export function carrierLabel(names: Map<string, string>, code: string) {
+  return names.get(code) ?? airlineNames.get(code) ?? code
+}
+
+export function filterFlights(rows: FlightRow[], filters: FlightFilters, sort: SortKey, descending: boolean) {
+  const { airlines, stops, from, through } = filters
   return rows.filter(row =>
     (!airlines.length || row.airlines.some(code => airlines.includes(code))) &&
-    (!stops.length || (row.stops != null && stops.includes(Math.min(row.stops, 3))))
+    (!stops.length || (row.stops != null && stops.includes(Math.min(row.stops, 3)))) &&
+    (!from || (row.departureDay != null && row.departureDay >= from)) &&
+    (!through || (row.departureDay != null && row.departureDay <= through))
   ).sort((left, right) => {
     const a = left[sort]
     const b = right[sort]
@@ -59,10 +81,12 @@ export function filterFlights(rows: FlightRow[], airlines: string[], stops: numb
 }
 
 export function airlineSeries(table: FlightTable, names: Map<string, string>) {
-  return table.airlines.map((series, index) => ({
-    ...series,
-    label: (names.has(series.code) ? `${names.get(series.code)} · ${series.code}` : series.code)
-      + (series.partial ? ' (outbound only)' : ''),
-    color: `hsl(${Math.round(index * 137.508) % 360} 63% ${index % 2 ? 37 : 42}%)`,
-  }))
+  return table.airlines.map((series, index) => {
+    const name = carrierLabel(names, series.code)
+    return {
+      ...series,
+      label: (name === series.code ? name : `${name} · ${series.code}`) + (series.partial ? ' (outbound only)' : ''),
+      color: `hsl(${Math.round(index * 137.508) % 360} 63% ${index % 2 ? 37 : 42}%)`,
+    }
+  })
 }

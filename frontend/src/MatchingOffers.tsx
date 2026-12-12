@@ -1,17 +1,20 @@
 import { useMemo, useState } from 'react'
+import AirlineLogo from './AirlineLogo'
+import OfferFilterDrawer, { transferLabel } from './OfferFilterDrawer'
 import { OfferResponse, localDate, money, providerName } from './api'
-import { FlightRow, SortKey, filterFlights, flightRows } from './flightTable'
+import { FlightFilters, FlightRow, SortKey, carrierLabel, emptyFlightFilters, filterFlights, flightRows } from './flightTable'
 
+const pageSize = 10
 const sorts: [SortKey, string][] = [
   ['departure', 'Departs'], ['arrival', 'Arrives'], ['duration', 'Duration'],
 ]
 
-function AirlineLogo({ code }: { code: string }) {
-  const [failed, setFailed] = useState(false)
-  return failed || code === 'ZZ' || !/^[A-Z0-9]{2}$/.test(code)
-    ? <span className="airline-mark" aria-hidden="true">{code}</span>
-    : <img className="airline-mark" alt="" width="26" height="26" loading="lazy" referrerPolicy="no-referrer"
-      src={`https://www.gstatic.com/flights/airline_logos/70px/${code}.png`} onError={() => setFailed(true)} />
+function departureRange(from: string, through: string) {
+  if (from && through) {
+    const first = localDate(from, 'UTC', false)
+    return from === through ? first : `${first} – ${localDate(through, 'UTC', false)}`
+  }
+  return from ? `From ${localDate(from, 'UTC', false)}` : `Through ${localDate(through, 'UTC', false)}`
 }
 
 function Sparkline({ points, currency }: { points: FlightRow['points']; currency: string }) {
@@ -53,17 +56,37 @@ function FlightDetails({ row, mode, zone }: { row: FlightRow; mode: string; zone
 }
 
 export default function MatchingOffers({ data, names, zone }: { data: OfferResponse; names: Map<string, string>; zone: string }) {
-  const [airlines, setAirlines] = useState<string[]>([])
-  const [stops, setStops] = useState<number[]>([])
+  const [filters, setFilters] = useState(emptyFlightFilters)
   const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({ key: 'price', descending: false })
+  const [page, setPage] = useState(1)
   const rows = useMemo(() => flightRows(data), [data])
-  const carriers = [...new Set(rows.flatMap(row => row.airlines))].sort()
-  const selected = airlines.filter(code => carriers.includes(code))
-  const visible = filterFlights(rows, selected, stops, sort.key, sort.descending)
+  const carriers = [...new Set([...rows.flatMap(row => row.airlines), ...filters.airlines])]
+    .sort((a, b) => carrierLabel(names, a).localeCompare(carrierLabel(names, b)))
+  const visible = useMemo(() => filterFlights(rows, filters, sort.key, sort.descending), [rows, filters, sort])
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const firstRow = (currentPage - 1) * pageSize
+  const activeFilters = [
+    ...filters.airlines.map(code => ({
+      key: code, label: carrierLabel(names, code), remove: { ...filters, airlines: filters.airlines.filter(item => item !== code) },
+    })),
+    ...[...filters.stops].sort().map(count => ({
+      key: count, label: transferLabel(count), remove: { ...filters, stops: filters.stops.filter(item => item !== count) },
+    })),
+    ...(filters.from || filters.through ? [{
+      key: 'dates', label: departureRange(filters.from, filters.through), remove: { ...filters, from: '', through: '' },
+    }] : []),
+  ]
+
+  function applyFilters(next: FlightFilters) {
+    setFilters(next)
+    setPage(1)
+  }
+
   function heading(key: SortKey, label: string) {
     const active = sort.key === key
     return <th key={key} scope="col" aria-sort={active ? (sort.descending ? 'descending' : 'ascending') : undefined}>
-      <button className="sort-offers" onClick={() => setSort({ key, descending: active && !sort.descending })}>
+      <button className="sort-offers" onClick={() => { setSort({ key, descending: active && !sort.descending }); setPage(1) }}>
         {label}<span aria-hidden="true">{active ? (sort.descending ? '↓' : '↑') : '↕'}</span>
       </button>
     </th>
@@ -71,33 +94,31 @@ export default function MatchingOffers({ data, names, zone }: { data: OfferRespo
 
   if (!rows.length) return <p className="muted">No qualifying offers are available for this watch.</p>
   return <>
-    <div className="offer-filters">
-      <fieldset><legend>Airlines</legend><div>
-        {carriers.map(code => <label key={code}><input type="checkbox" checked={selected.includes(code)}
-          onChange={event => setAirlines(event.target.checked ? [...selected, code] : selected.filter(item => item !== code))} />
-          {names.get(code) ?? code}</label>)}
-        {!carriers.length && <span className="muted">Airline unavailable</span>}
-      </div></fieldset>
-      <fieldset><legend>Transfers per leg</legend><div>
-        {[0, 1, 2, 3].map(count => <label key={count}><input type="checkbox" checked={stops.includes(count)}
-          onChange={event => setStops(event.target.checked ? [...stops, count] : stops.filter(item => item !== count))} />
-          {count === 3 ? '3+' : count}</label>)}
-      </div></fieldset>
-      {(selected.length > 0 || stops.length > 0) && <button className="secondary" onClick={() => { setAirlines([]); setStops([]) }}>Clear filters</button>}
+    <div className="offer-toolbar">
+      <OfferFilterDrawer carriers={carriers} names={names} filters={filters} onApply={applyFilters} />
+      <p className="offer-count muted" role="status">{visible.length
+        ? `Showing ${firstRow + 1}–${Math.min(firstRow + pageSize, visible.length)} of ${visible.length} ${visible.length === 1 ? 'itinerary' : 'itineraries'}`
+        : '0 matching itineraries'}</p>
     </div>
-    <p className="offer-count muted" role="status">{visible.length} of {rows.length} {rows.length === 1 ? 'itinerary' : 'itineraries'}</p>
+    {activeFilters.length > 0 && <div className="offer-active-filters" role="group" aria-label="Active filters">
+      {activeFilters.map(filter => <button key={filter.key} className="offer-filter-chip"
+        aria-label={`Remove filter for ${filter.label}`} onClick={() => applyFilters(filter.remove)}>
+        {filter.label} <span aria-hidden="true">×</span>
+      </button>)}
+      <button className="quiet" onClick={() => applyFilters(emptyFlightFilters)}>Clear filters</button>
+    </div>}
     {visible.length ? <div className="table-wrap" tabIndex={0} role="region" aria-label="Matching offers table">
       <table className="flight-table" aria-label="Matching flights">
         <thead><tr><th scope="col">Airline &amp; flight</th>{sorts.map(([key, label]) => heading(key, label))}
           <th scope="col">Transfers</th>{heading('price', 'Current price')}<th scope="col">Record low</th>
           <th scope="col">7-day price</th><th scope="col">Volatility</th></tr></thead>
-        <tbody>{visible.map(row => {
+        <tbody>{visible.slice(firstRow, firstRow + pageSize).map(row => {
           const { current } = row
           const partial = current.attributes.itinerary_complete === false
           const qualification = [current.stale && 'Stale', current.indicative && 'Indicative', partial && 'Outbound only'].filter(Boolean).join(' · ')
           return <tr key={current.id}>
             <td><div className="flight-airlines">{row.airlines.length ? row.airlines.map(code => <span key={code}><AirlineLogo code={code} />
-              {names.get(code) ?? code}</span>) : 'Unknown airline'}</div>
+              {carrierLabel(names, code)}</span>) : 'Unknown airline'}</div>
               {row.legs.map((leg, index) => <div className="flight-route" key={index}>
                 <strong>{leg.first.origin} → {leg.last.destination}</strong>
                 <span className="muted">{leg.segments.map(segment => segment.flight_number ?? 'Unknown flight').join(' · ')}</span>
@@ -119,6 +140,11 @@ export default function MatchingOffers({ data, names, zone }: { data: OfferRespo
         })}</tbody>
       </table>
     </div> : <p>No flights match the selected filters.</p>}
+    {pageCount > 1 && <div className="offer-pagination" role="group" aria-label="Matching offers pages">
+      <button className="secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</button>
+      <span className="muted">Page {currentPage} of {pageCount}</span>
+      <button className="secondary" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>Next</button>
+    </div>}
     <details className="offer-method"><summary>How fares are compared</summary>
       <p>Times use each airport’s local clock. Time sorting uses the outbound leg. Duration sorting adds the time spent travelling on each leg. The transfer filter uses the leg with the most transfers shown.</p>
       <p>Current price is the lowest latest quote at the best available freshness and quote quality. Record lows and the seven-day trend use recorded non-indicative fares. Volatility is the sample standard deviation of consecutive-day log returns on those daily lows.</p>

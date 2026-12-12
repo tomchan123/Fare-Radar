@@ -6,9 +6,9 @@ FareRadar supports the built-in mock and an offline Google Flights via SerpApi f
 
 ## Latest changes
 
-Matching offers now groups seller quotes by flight itinerary, with multi-select airline and transfer filters, price and schedule sorting, record lows, seven-day sparklines and daily return volatility. Price history charts the lowest daily fare by airline, with a separate series for outbound-only quotes. See [ADR 0007](adr/0007-flight-price-history.md).
+Matching Offers has a filter drawer with airline names and logos, transfer choices, and an inclusive outbound departure date range in the airport’s local time. Active filters can be removed above the table. The table shows ten itineraries per page and sorts the filtered results before paging. A bundled airline directory resolves older offers that only recorded a carrier code. See [ADR 0008](adr/0008-filter-and-page-matching-flights.md).
 
-The feature uses the existing schema and retained observations. The standard `make live-update` can install it without a data migration or backfill. The live deployment was not exercised.
+The standard `make live-update` can install this frontend update without a data migration. The live deployment was not exercised.
 
 ## Milestones
 
@@ -24,7 +24,7 @@ The feature uses the existing schema and retained observations. The standard `ma
 ## Local verification
 
 - The Python unit and PostgreSQL integration suites exercise canonicalisation, flexible capacity, strict unknown baggage handling, AUD 960 → 829, duplicate evaluation, concurrent ticks and missed intervals, stale timeouts, explicit denial, Retry-After, stalled collectors before and after commit, a terminated PostgreSQL connection during persistence, outbox retry, lease recovery after a lost SMTP acknowledgement and stable Message-ID, CSRF and ownership, revisions, simulated storage limits, and sparse/chronological forecasting.
-- The matching offers update passed 58 backend tests with a disposable PostgreSQL database at the current Alembic revision, seven Vitest tests, the TypeScript and Vite build, and three Chrome Playwright scenarios. Coverage included quote aggregation, existing observations, daily airline prices, volatility, filters, sorting, seven-day price display, and watch deletion.
+- The filter drawer update passed 58 backend tests with disposable PostgreSQL, nine Vitest tests, the TypeScript and Vite build, and four Chrome Playwright scenarios. Coverage included desktop and mobile drawer layout, keyboard dismissal and focus, airline name and logo rendering with a fixture, date bounds, filter removal, and paging.
 - An age-encrypted custom PostgreSQL dump restored into a scratch database at Alembic revision `0002_offer_provenance`. The snapshot held three watches, eight observations and ten jobs. It had zero deliverable notifications after reconciliation. A Compose restart preserved three watches and eight observations and returned to readiness. A second restore expired one queued fixture and left zero deliverable messages. The backup tests used temporary local storage.
 - Frontend npm audit and the locked production Python dependency audit reported zero known vulnerabilities. GitHub Actions and the image scan need to run on a GitHub runner.
 

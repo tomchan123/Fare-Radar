@@ -75,15 +75,32 @@ details > summary { color: var(--green); padding-block: 10px; font-weight: 650; 
 .airline-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0; margin: 12px 0 2px; }
 .airline-legend li { display: flex; align-items: center; gap: 7px; font-size: .84rem; }
 .airline-legend span { width: 16px; height: 3px; border-radius: 2px; }
-.offer-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 18px; }
-.offer-filters fieldset { min-width: 0; }
-.offer-filters legend { color: var(--muted); font-size: .82rem; font-weight: 650; margin-bottom: 5px; }
-.offer-filters fieldset div { display: flex; gap: 6px; flex-wrap: wrap; }
-.offer-filters label { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-size: .85rem; min-height: 32px; }
-.offer-filters label:has(input:checked) { border-color: #80ae94; background: #eaf4ec; }
-.offer-filters input { accent-color: var(--green); }
-.offer-filters .secondary { min-height: 32px; padding-block: 5px; }
-.offer-count { margin: 12px 0 4px; font-size: .82rem; }
+.offer-toolbar, .offer-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.offer-toolbar { justify-content: space-between; margin-bottom: 8px; }
+.offer-count, .offer-pagination { font-size: .84rem; }
+.offer-pagination { justify-content: flex-end; margin-top: 12px; }
+.offer-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.offer-active-filters .quiet { min-height: 32px; padding: 4px 8px; color: var(--green); }
+.offer-filter-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 9px; border: 1px solid #a7c9b3; border-radius: 16px; background: #edf6ef; color: var(--green); font-size: .84rem; }
+.offer-filter-chip:hover { background: #dceee1; }
+body:has(.offer-filter-drawer[open]) { overflow: hidden; }
+.offer-filter-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(100%, 420px); height: 100dvh; max-width: none; max-height: none; padding: 0; border-left: 1px solid var(--line); background: var(--paper); color: var(--ink); }
+.offer-filter-drawer::backdrop { background: #132c2180; }
+.offer-filter-drawer form { display: flex; flex-direction: column; height: 100%; }
+.offer-filter-drawer header, .offer-filter-drawer footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 20px; }
+.offer-filter-drawer header { border-bottom: 1px solid var(--line); }
+.offer-filter-drawer header h2 { margin: 0; }
+.offer-filter-drawer header button { min-width: 41px; padding: 0; font-size: 1.35rem; color: var(--green); }
+.offer-filter-drawer footer { border-top: 1px solid var(--line); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.offer-filter-fields { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 20px; padding: 20px; }
+.offer-filter-fields fieldset { min-width: 0; }
+.offer-filter-fields legend { margin-bottom: 7px; font-size: .9rem; font-weight: 680; }
+.offer-filter-fields input[type="checkbox"] { accent-color: var(--green); }
+.offer-date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.offer-airline-options { display: grid; gap: 4px; }
+.offer-transfer-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.offer-airline-options label, .offer-transfer-options label { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-size: .85rem; }
+.offer-airline-options label:has(input:checked), .offer-transfer-options label:has(input:checked) { border-color: #80ae94; background: #eaf4ec; }
 .flight-table th, .flight-table td { padding: 8px 7px; vertical-align: top; }
 .flight-table td:nth-last-child(-n+4) { white-space: nowrap; }
 .flight-table tbody tr:hover { background: #f7faf7; }
