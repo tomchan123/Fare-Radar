@@ -82,6 +82,7 @@ def map_segment(raw: dict) -> Segment:
     origin_zone, destination_zone = airport_zone(origin), airport_zone(destination)
     number = raw.get("flight_number")
     match = FLIGHT_NUMBER.fullmatch(number) if isinstance(number, str) else None
+    name = raw.get("airline")
     return Segment(
         origin=origin,
         destination=destination,
@@ -90,6 +91,7 @@ def map_segment(raw: dict) -> Segment:
         departure_timezone=origin_zone.key,
         arrival_timezone=destination_zone.key,
         marketing=match[1] if match else None,
+        airline_name=name.strip()[:100] or None if isinstance(name, str) else None,
         flight_number=number if match else None,
     )
 

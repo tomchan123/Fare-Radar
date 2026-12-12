@@ -105,28 +105,30 @@ def matching_offers(conn, run_ids, filters, currency):
         return []
     rows = conn.execute(
         """
-        SELECT o.*, i.segments, r.fetched_at, r.provider, r.target_id, r.indicative, r.cache_status, r.upstream_fetched_at
+        SELECT o.*, i.segments, r.fetched_at, r.provider, r.target_id, r.indicative, r.cache_status, r.upstream_fetched_at,
+            t.request->>'return_date' AS requested_return
         FROM fare_observations o JOIN itineraries i ON i.id=o.itinerary_id
-        JOIN search_runs r ON r.id=o.run_id WHERE o.run_id=ANY(%s) AND o.currency=%s
+        JOIN search_runs r ON r.id=o.run_id JOIN search_targets t ON t.id=r.target_id
+        WHERE o.run_id=ANY(%s) AND o.currency=%s
         ORDER BY o.price, o.id
     """,
         (run_ids, currency),
     ).fetchall()
-    return [
-        row
-        for row in rows
-        if matches(
-            Offer(
-                **row["attributes"],
-                seller=row["seller"],
-                segments=row["segments"],
-                price=row["price"],
-                currency=row["currency"],
-                booking_url=row["booking_url"],
-            ),
-            filters,
-        )
-    ]
+    return [row for row in rows if matches_offer(row, filters)]
+
+
+def matches_offer(row, filters):
+    return matches(
+        Offer(
+            **row["attributes"],
+            seller=row["seller"],
+            segments=row["segments"],
+            price=row["price"],
+            currency=row["currency"],
+            booking_url=row["booking_url"],
+        ),
+        filters,
+    )
 
 
 def current_offers(conn, watch):

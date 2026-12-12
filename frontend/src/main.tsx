@@ -1,8 +1,10 @@
-import { FormEvent, lazy, ReactNode, Suspense, useEffect, useState } from 'react'
+import { FormEvent, lazy, ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, History, Job, Notification, OfferResponse, Operations, Session, Watch, localDate, money,
   providerName, request, statusLabel, useCredentials } from './api'
+import MatchingOffers from './MatchingOffers'
+import { airlineSeries, carrierNames } from './flightTable'
 import WatchForm from './WatchForm'
 import WatchWidget from './WatchWidget'
 import './style.css'
@@ -98,7 +100,7 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const navigate = useNavigate()
   const path = '/watches/' + watch.id
-  const offers = useLoad<OfferResponse>(path + '/offers', refresh)
+  const offers = useLoad<OfferResponse>(path + '/offers?flight_table=true', refresh)
   const history = useLoad<History[]>(path + '/history', refresh)
   const [horizon, setHorizon] = useState(7)
   const forecast = useLoad<{ status: string; reason?: string; currency?: string; p10?: number; p50?: number;
@@ -166,6 +168,8 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
     finally { setBusy(false) }
   }
 
+  const names = useMemo(() => offers.data ? carrierNames(offers.data) : new Map<string, string>(), [offers.data])
+  const series = useMemo(() => offers.data ? airlineSeries(offers.data.flight_table, names) : [], [offers.data, names])
   const current = offers.data?.offers.find(offer => !offer.stale && !offer.indicative)
   const known = offers.data?.offers[0]
   return <>
@@ -186,23 +190,21 @@ function WatchDetail({ initial, session }: { initial: Watch; session: Session })
       <section className="panel"><span className="label">Coverage</span><strong>{offers.data?.complete ? 'Complete' : offers.data?.coverage.length ? 'Partial' : 'Pending'}</strong>
         <span className="muted">{offers.data?.unsearched ? offers.data.unsearched + ' date combinations unchecked' : 'Eligible source and date combinations'}</span></section>
     </div>
-    <section className="panel section"><h2>Price history</h2><Load result={history}>{points =>
-      <Suspense fallback={<p className="muted">Loading chart…</p>}><HistoryChart points={points} currency={currency} zone={zone} /></Suspense>}
-    </Load></section>
+    <section className="panel section"><h2>Price history</h2>
+      <Load result={offers}>{() => <Suspense fallback={<p className="muted">Loading chart…</p>}>
+        <HistoryChart series={series} currency={currency} />
+      </Suspense>}</Load>
+      <Load result={history}>{points => points.length > 0 && <details><summary>View price history as a table</summary>
+        <div className="table-wrap"><table><thead><tr><th>Checked</th><th>Provider</th><th>Lowest matching fare</th><th>Result</th></tr></thead>
+          <tbody>{points.slice().reverse().map(point => <tr key={point.id}>
+            <td>{localDate(point.fetched_at, zone)}</td><td>{providerName(point.provider)}</td>
+            <td>{money(point.price, currency)}</td><td>{statusLabel(point.status)}{point.indicative ? ' · Indicative' : ''}</td>
+          </tr>)}</tbody></table></div>
+      </details>}</Load>
+    </section>
     <section className="panel section"><h2>Matching offers</h2>
       {offers.data?.baseline?.pending_drop_price && <p role="status">A large price drop is awaiting confirmation.</p>}
-      <Load result={offers}>{data => data.offers.length ? <div className="offer-list">{data.offers.map(offer =>
-        <details key={offer.id}><summary><span>{offer.seller ?? providerName(offer.provider)} · {offer.stale ? 'Stale' : offer.cache_status === 'cached' ? 'Cached' : data.mode === 'demo' ? 'Synthetic' : offer.indicative ? 'Indicative' : 'Quote'}</span><strong>{money(offer.price, offer.currency)}</strong></summary>
-          {offer.attributes.itinerary_complete === false && <p className="muted">Outbound shown. Return leg unverified.</p>}
-          {offer.segments.map((leg, legIndex) => <ul key={legIndex}>{leg.map((segment, index) => <li key={index}>
-            <strong>{segment.origin} → {segment.destination}</strong> · {segment.flight_number ?? 'Flight number unknown'}
-            {' · '}{localDate(segment.departure, segment.departure_timezone)} – {localDate(segment.arrival, segment.arrival_timezone)}
-            {segment.operating && segment.operating !== segment.marketing && ' · Operated by ' + segment.operating}
-          </li>)}</ul>)}
-          <p className="muted">{offer.upstream_fetched_at ? 'Provider report ' : 'Checked '}{localDate(offer.upstream_fetched_at ?? offer.fetched_at, zone)} · {offer.attributes.checked_bags == null ? 'Checked bags unknown' : offer.attributes.checked_bags + ' checked bags'}
-            {' · '}{offer.attributes.fees_complete ? 'Fees included' : 'Fee coverage unknown'}</p>
-          {offer.booking_url && <a href={offer.booking_url} target="_blank" rel="noopener noreferrer">Open booking link ↗</a>}
-        </details>)}</div> : <p className="muted">No qualifying offers are available for this watch.</p>}</Load>
+      <Load result={offers}>{data => <MatchingOffers data={data} names={names} zone={zone} />}</Load>
     </section>
     <section className="panel section"><h2>Collection status</h2><Load result={offers}>{data => data.coverage.length
       ? <div className="table-wrap"><table><thead><tr><th>Provider</th><th>Result</th><th>Last success</th><th>Next check</th><th>Interval</th></tr></thead>

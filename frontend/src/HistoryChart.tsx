@@ -3,39 +3,48 @@ import { init, use } from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { History, localDate, money, providerName, statusLabel } from './api'
+import { localDate, money } from './api'
+import { airlineSeries } from './flightTable'
 
 use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
-export default function HistoryChart({ points, currency, zone }: { points: History[]; currency: string; zone: string }) {
+export default function HistoryChart({ series, currency }: { series: ReturnType<typeof airlineSeries>; currency: string }) {
   const canvas = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = canvas.current
     if (!element) return
     const chart = init(element)
     chart.setOption({
-      grid: { left: 80, top: 24, bottom: 44, right: 28 },
+      useUTC: true,
+      grid: { left: 12, top: 18, bottom: 12, right: 18, outerBoundsMode: 'same' },
       tooltip: { trigger: 'axis', renderMode: 'richText', valueFormatter: (value: unknown) => money(Number(value), currency) },
-      xAxis: { type: 'time', axisLabel: { color: '#58685d' } },
+      xAxis: { type: 'time', minInterval: 86_400_000, axisLabel: { color: '#58685d' } },
       yAxis: { type: 'value', scale: true, axisLabel: { formatter: (value: number) => money(value, currency), color: '#58685d' },
         splitLine: { lineStyle: { color: '#e5eae4' } } },
-      series: [{ type: 'line', data: points.map(point => [point.fetched_at, point.indicative ? null : point.price]), showSymbol: true,
-        itemStyle: { color: '#298554' }, lineStyle: { width: 3 }, areaStyle: { color: '#dbefe0' }, connectNulls: false }],
+      series: series.map(line => ({ name: line.label, type: 'line',
+        data: line.days.map(([day, price]) => [Date.parse(day), price]), showSymbol: true,
+        itemStyle: { color: line.color }, lineStyle: { width: 2, type: line.partial ? 'dashed' : 'solid' } })),
     })
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(element)
     return () => { observer.disconnect(); chart.dispose() }
-  }, [points, currency])
+  }, [series, currency])
+  if (!series.length) return <p className="muted">Airline price history will appear after fares are recorded.</p>
+  const byDay = series.map(line => new Map(line.days))
+  const days = [...new Set(series.flatMap(line => line.days.map(([day]) => day)))].sort().reverse()
   return <>
-    {points.some(point => point.price != null) && <div ref={canvas} className="chart" aria-hidden="true" />}
-    {points.length === 0 ? <p className="muted">Price history will appear after collection.</p> :
-      <details><summary>View price history as a table</summary>
-        <div className="table-wrap"><table><thead><tr><th>Checked</th><th>Provider</th><th>Lowest matching fare</th><th>Result</th></tr></thead>
-          <tbody>{points.slice().reverse().map(point => <tr key={point.id}>
-            <td>{localDate(point.fetched_at, zone)}</td><td>{providerName(point.provider)}</td>
-            <td>{money(point.price, currency)}</td><td>{statusLabel(point.status)}{point.indicative ? ' · Indicative' : ''}</td>
-          </tr>)}</tbody>
-        </table></div>
-      </details>}
+    <p className="muted">Lowest recorded fare each day by the first outbound airline.</p>
+    <ul className="airline-legend" aria-label="Airline legend">{series.map(line => <li key={line.label}>
+      <span aria-hidden="true" style={{ backgroundColor: line.color }} />{line.label}
+    </li>)}</ul>
+    <div ref={canvas} className="chart" aria-hidden="true" />
+    <details><summary>View daily airline fares as a table</summary>
+      <div className="table-wrap" tabIndex={0} role="region" aria-label="Daily airline fares">
+        <table><thead><tr><th scope="col">Date</th>{series.map(line => <th scope="col" key={line.label}>{line.label}</th>)}</tr></thead>
+          <tbody>{days.map(day => <tr key={day}><th scope="row">{localDate(day, 'UTC', false)}</th>
+            {byDay.map((prices, index) => <td key={series[index].label}>{money(prices.get(day), currency)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+    </details>
   </>
 }

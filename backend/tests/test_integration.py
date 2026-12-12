@@ -101,6 +101,14 @@ def test_end_to_end(client):
     drain()
     assert client.get("/api/v1/jobs/" + str(job_id)).json()["status"] == "succeeded"
     assert [point["price"] for point in client.get(path + "/history").json()] == [96000, 82900]
+    matching = client.get(path + "/offers?flight_table=true")
+    assert matching.status_code == 200, matching.text
+    result = matching.json()
+    [flight] = result["flight_table"]["flights"]
+    assert flight["offer_ids"] == [offer["id"] for offer in result["offers"]]
+    assert flight["lowest_price"] == 82900
+    assert flight["week"][-1] == 82900
+    assert result["flight_table"]["airlines"][0]["days"][-1][1] == 82900
     assert client.get(path + "/forecast").json()["status"] == "insufficient_data"
     notifications = client.get("/api/v1/notifications").json()
     event = next(item for item in notifications if item["watch_id"] == watch["id"])

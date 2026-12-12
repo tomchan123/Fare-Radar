@@ -2,11 +2,13 @@
 
 ## Current state
 
-FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. The SerpApi live adapter is implemented and configured through a live enable switch and a zero-cost account key. It has yet to be tested with a live key.
+FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. Watch pages show a sortable flight table and a daily airline price chart backed by retained fare observations. The SerpApi live adapter is implemented and still needs verification with a live key.
 
 ## Latest changes
 
-Fixed Free account detection when the SerpApi Account API reports an hourly allowance above 50. FareRadar still reserves at most ten attempts per rolling hour and checks the provider’s remaining allowance. All 55 backend tests passed, including the reported 250-per-hour account response and the local rate limit on PostgreSQL. Verification used fixtures and a disposable database.
+Matching offers now groups seller quotes by flight itinerary, with multi-select airline and transfer filters, price and schedule sorting, record lows, seven-day sparklines and daily return volatility. Price history charts the lowest daily fare by airline, with a separate series for outbound-only quotes. See [ADR 0007](adr/0007-flight-price-history.md).
+
+The feature uses the existing schema and retained observations. The standard `make live-update` can install it without a data migration or backfill. The live deployment was not exercised.
 
 ## Milestones
 
@@ -22,7 +24,7 @@ Fixed Free account detection when the SerpApi Account API reports an hourly allo
 ## Local verification
 
 - The Python unit and PostgreSQL integration suites exercise canonicalisation, flexible capacity, strict unknown baggage handling, AUD 960 → 829, duplicate evaluation, concurrent ticks and missed intervals, stale timeouts, explicit denial, Retry-After, stalled collectors before and after commit, a terminated PostgreSQL connection during persistence, outbox retry, lease recovery after a lost SMTP acknowledgement and stable Message-ID, CSRF and ownership, revisions, simulated storage limits, and sparse/chronological forecasting.
-- Vitest and TypeScript/Vite build ran locally. Chrome Playwright covered sign-in, watch creation, collection, chart table, edit, strict filter, pause, deletion, and a synthetic message accepted into Mailpit.
+- The matching offers update passed 58 backend tests with a disposable PostgreSQL database at the current Alembic revision, seven Vitest tests, the TypeScript and Vite build, and three Chrome Playwright scenarios. Coverage included quote aggregation, existing observations, daily airline prices, volatility, filters, sorting, seven-day price display, and watch deletion.
 - An age-encrypted custom PostgreSQL dump restored into a scratch database at Alembic revision `0002_offer_provenance`. The snapshot held three watches, eight observations and ten jobs. It had zero deliverable notifications after reconciliation. A Compose restart preserved three watches and eight observations and returned to readiness. A second restore expired one queued fixture and left zero deliverable messages. The backup tests used temporary local storage.
 - Frontend npm audit and the locked production Python dependency audit reported zero known vulnerabilities. GitHub Actions and the image scan need to run on a GitHub runner.
 

@@ -20,6 +20,7 @@ from app.airports import Airport, search_airports
 from app.config import settings
 from app.db import transaction
 from app.domain import MAX_ADVANCE_DAYS, Watch, today
+from app.flight_prices import flight_prices
 from app.forecast import forecast
 from app.pipeline import PROVIDERS, available_budget, disk_usage, dispatch, guarantee_mode
 from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
@@ -94,7 +95,8 @@ async def response_headers(request, call_next):
         response = JSONResponse({"error": {"code": 503, "message": "Database unavailable"}}, 503)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "img-src 'self' data: https://www.gstatic.com/flights/airline_logos/70px/; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -313,7 +315,7 @@ def refresh_watch(watch_id: int, user: Owner):
 
 
 @router.get("/watches/{watch_id}/offers")
-def offers(watch_id: int, user: Owner):
+def offers(watch_id: int, user: Owner, flight_table: bool = False):
     with transaction() as conn:
         watch = require_watch(conn, user, watch_id)
         rows, states, complete = current_offers(conn, watch)
@@ -323,7 +325,7 @@ def offers(watch_id: int, user: Owner):
         """,
             (watch_id, watch["revision"]),
         ).fetchone()
-        return {
+        result = {
             "offers": rows,
             "coverage": states,
             "complete": complete,
@@ -332,6 +334,9 @@ def offers(watch_id: int, user: Owner):
             "baseline": baseline,
             "paused": watch["paused"],
         }
+        if flight_table:
+            result["flight_table"] = flight_prices(conn, watch, rows, user["timezone"])
+        return result
 
 
 @router.get("/watches/{watch_id}/history")

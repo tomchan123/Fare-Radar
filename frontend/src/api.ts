@@ -35,12 +35,12 @@ export type Coverage = {
 }
 export type Segment = {
   origin: string; destination: string; departure: string; arrival: string; marketing: string | null;
-  operating: string | null; flight_number: string | null; departure_timezone: string; arrival_timezone: string;
+  operating: string | null; airline_name?: string | null; flight_number: string | null; departure_timezone: string; arrival_timezone: string;
 }
 export type Offer = {
   id: number; price: number; currency: string; seller: string | null; provider: string;
   fetched_at: string; stale: boolean; indicative: boolean; segments: Segment[][]; booking_url: string | null;
-  upstream_fetched_at: string | null; cache_status: string;
+  upstream_fetched_at: string | null; cache_status: string; requested_return?: string | null;
   attributes: {
     itinerary_complete?: boolean;
     checked_bags: number | null; refundable: boolean | null; changeable: boolean | null;
@@ -50,6 +50,12 @@ export type Offer = {
 export type OfferResponse = {
   offers: Offer[]; coverage: Coverage[]; complete: boolean; unsearched: number;
   mode: string; baseline: { historic_low: number | null; pending_drop_price: number | null } | null;
+  flight_table: FlightTable;
+}
+export type FlightTable = {
+  flights: { offer_ids: number[]; lowest_price: number | null; week: (number | null)[]; volatility: number | null }[];
+  week_dates: string[];
+  airlines: { code: string; name: string | null; partial: boolean; days: [string, number][] }[];
 }
 export type History = { id: number; fetched_at: string; price: number | null; status: string; complete: boolean; indicative: boolean; provider: string }
 export type Job = { id: number; status: string; attempts: number; scheduled_at: string | null; queue_name: string; search_status: string | null; warning?: string | null }

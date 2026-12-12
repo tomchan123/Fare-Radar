@@ -204,6 +204,7 @@ class Segment(Contract):
     departure_timezone: str
     arrival_timezone: str
     marketing: str | None = None
+    airline_name: str | None = None
     operating: str | None = None
     flight_number: str | None = None
 
