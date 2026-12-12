@@ -27,7 +27,7 @@ def client():
                 serpapi_reservations,serpapi_account_state
             RESTART IDENTITY CASCADE
         """)
-        conn.execute("UPDATE providers SET paused=false")
+        conn.execute("UPDATE providers SET paused=false, fetch_interval_hours=NULL")
         conn.execute("""
             UPDATE provider_state SET failures=0,circuit_until=NULL,probe_job=NULL,last_error=NULL,last_success=NULL
         """)
@@ -142,6 +142,67 @@ def test_scheduler_concurrency_and_coalescing(client):
     drain()
     with transaction() as conn:
         assert conn.execute("SELECT count(*) AS n FROM search_runs").fetchone()["n"] == 2
+
+
+def test_provider_fetch_interval_is_independent_and_reschedules_existing_targets(client):
+    from app.providers.serpapi_quota import NAME
+
+    create(client)
+    drain()
+    path = "/api/v1/admin/providers/"
+
+    def save(provider, hours, **kwargs):
+        return client.put(
+            path + provider + "/fetch-interval", json={"fetch_interval_hours": hours}, **kwargs
+        )
+
+    def schedule():
+        with transaction() as conn:
+            return conn.execute(
+                "SELECT due_at, interval_hours, active_job FROM target_provider_state WHERE provider='mock'"
+            ).fetchone()
+
+    previous = schedule()
+    assert previous["interval_hours"] == 12
+    assert save("mock", True).status_code == 422
+    assert save("mock", 169).status_code == 422
+    assert save("mock", 2, headers={"X-CSRF-Token": "invalid"}).status_code == 403
+    assert save("missing", 4).status_code == 404
+    assert save(NAME, 23).status_code == 422
+    assert save(NAME, 72).status_code == 200
+    assert schedule() == previous
+
+    assert save("mock", 2).json()["fetch_interval_hours"] == 2
+    revised = schedule()
+    assert revised["due_at"] == previous["due_at"] - timedelta(hours=10)
+    assert revised["interval_hours"] == 2 and revised["active_job"] == previous["active_job"]
+    with transaction() as conn:
+        conn.execute("UPDATE target_provider_state SET due_at=now() WHERE provider='mock'")
+        assert len(dispatch(conn)) == 1
+    assert schedule()["interval_hours"] == 2
+    assert save("mock", None).json()["fetch_interval_hours"] is None
+    assert schedule()["interval_hours"] == 12
+    by_name = {row["name"]: row for row in client.get(path.rstrip("/")).json()["providers"]}
+    assert by_name[NAME]["fetch_interval_hours"] == 72
+    assert by_name[NAME]["minimum_return_fetch_interval_hours"] == 48
+    assert by_name["mock"]["fetch_interval_hours"] is None
+
+
+def test_shorter_fetch_interval_preserves_existing_quota_deferral(client):
+    create(client)
+    drain()
+    with transaction() as conn:
+        conn.execute("UPDATE search_runs SET status='SCHEDULED_BUDGET_EXHAUSTED'")
+        previous = conn.execute(
+            "UPDATE target_provider_state SET due_at=now()+interval '2 days' RETURNING due_at"
+        ).fetchone()["due_at"]
+    response = client.put(
+        "/api/v1/admin/providers/mock/fetch-interval", json={"fetch_interval_hours": 2}
+    )
+    assert response.status_code == 200
+    with transaction() as conn:
+        row = conn.execute("SELECT due_at, interval_hours FROM target_provider_state").fetchone()
+    assert row == {"due_at": previous, "interval_hours": 2}
 
 
 def test_timeout_keeps_stale_price_and_explicit_denial_pauses(client, monkeypatch):

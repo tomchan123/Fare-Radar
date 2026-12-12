@@ -113,6 +113,62 @@ def interval(departure):
     return 48 if days > 180 else 24 if days >= 90 else 12 if days >= 30 else 6 if days >= 7 else 3
 
 
+def provider_minimum_interval(provider, has_return=False):
+    return (48 if has_return else 24) if provider == SERPAPI else 1
+
+
+def provider_interval(provider, departure, has_return, fixed_hours):
+    hours = fixed_hours if fixed_hours is not None else interval(departure)
+    return max(hours, provider_minimum_interval(provider, has_return))
+
+
+def set_fetch_interval(conn, provider, hours):
+    conn.execute("SELECT pg_advisory_xact_lock(40101)")
+    row = conn.execute(
+        """
+        UPDATE providers SET fetch_interval_hours=%s WHERE name=%s
+        RETURNING name, fetch_interval_hours
+        """,
+        (hours, provider),
+    ).fetchone()
+    if row is None:
+        return None
+    states = conn.execute(
+        """
+        SELECT s.target_id, s.interval_hours, t.departure, t.request->>'return_date' AS return_date,
+            (SELECT r.status FROM search_runs r
+             WHERE r.target_id=s.target_id AND r.provider=s.provider AND r.fetched_at IS NOT NULL
+             ORDER BY r.fetched_at DESC, r.id DESC LIMIT 1) AS last_status
+        FROM target_provider_state s JOIN search_targets t ON t.id=s.target_id
+        WHERE s.provider=%s AND s.interval_hours IS NOT NULL AND t.departure >= %s
+        ORDER BY s.target_id FOR UPDATE OF s
+        """,
+        (provider, today()),
+    ).fetchall()
+    timestamp = now()
+    for state in states:
+        effective = provider_interval(
+            provider, state["departure"], bool(state["return_date"]), hours
+        )
+        difference = effective - state["interval_hours"]
+        if difference:
+            # A shorter cadence must not move a provider's quota deferral forward.
+            shift = (
+                0
+                if difference < 0 and state["last_status"] == "SCHEDULED_BUDGET_EXHAUSTED"
+                else difference
+            )
+            conn.execute(
+                """
+                UPDATE target_provider_state
+                SET interval_hours=%s, due_at=greatest(%s, due_at + %s)
+                WHERE target_id=%s AND provider=%s
+                """,
+                (effective, timestamp, timedelta(hours=shift), state["target_id"], provider),
+            )
+    return row
+
+
 def disk_usage(conn):
     size = conn.execute("SELECT pg_database_size(current_database()) AS size").fetchone()["size"]
     return {
@@ -144,7 +200,7 @@ def dispatch(conn, watch_id=None, execution=None, *, manual=False):
     target_filter, provider_filter = execution or (None, None)
     rows = conn.execute(
         """
-        SELECT s.*, t.departure, t.request, p.daily_budget, ps.circuit_until,
+        SELECT s.*, t.departure, t.request, p.daily_budget, p.fetch_interval_hours, ps.circuit_until,
         j.status AS job_status
         FROM target_provider_state s JOIN search_targets t ON t.id=s.target_id
         JOIN providers p ON p.name=s.provider JOIN provider_state ps ON p.name=ps.provider
@@ -187,7 +243,12 @@ def dispatch(conn, watch_id=None, execution=None, *, manual=False):
         ):
             continue
         target = state["target_id"]
-        hours = interval(state["departure"])
+        hours = provider_interval(
+            provider,
+            state["departure"],
+            bool(state["request"].get("return_date")),
+            state["fetch_interval_hours"],
+        )
         lock = f"collect:{target}:{provider}"
         args = {"target": target, "provider": provider}
         if provider == SERPAPI:
@@ -196,7 +257,6 @@ def dispatch(conn, watch_id=None, execution=None, *, manual=False):
                 or (not manual and (quota["remaining"] <= 50 or quota["scheduled_attempts"] >= 200))
             ):
                 continue
-            hours = max(hours, 48 if state["request"].get("return_date") else 24)
             lock = f"collect:{SERPAPI}"
             args["manual"] = manual
         job = dispatch_queue.configure_task(

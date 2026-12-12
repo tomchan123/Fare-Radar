@@ -62,6 +62,7 @@ export type Job = { id: number; status: string; attempts: number; scheduled_at: 
 export type Notification = { id: number; watch_id: number; created_at: string; reasons: string[]; previous: number | null; current: number; currency: string; status: string; attempts: number; error: string | null }
 export type Operations = {
   providers: { name: string; paused: boolean; available: boolean; demo: boolean; last_success: string | null; last_error: string | null; searches_today: number; circuit_until: string | null; daily_budget: number;
+    fetch_interval_hours: number | null; minimum_fetch_interval_hours: number; minimum_return_fetch_interval_hours: number;
     quota?: { remaining: number; renewal_day: string; scheduled_attempts: number } | null }[];
   disk: { bytes: number; capacity: number; warning: boolean; paused: boolean };
   total_today: number; daily_budget: number;

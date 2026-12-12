@@ -22,7 +22,15 @@ from app.db import transaction
 from app.domain import MAX_ADVANCE_DAYS, Watch, today
 from app.flight_prices import flight_prices
 from app.forecast import forecast
-from app.pipeline import PROVIDERS, available_budget, disk_usage, dispatch, guarantee_mode
+from app.pipeline import (
+    PROVIDERS,
+    available_budget,
+    disk_usage,
+    dispatch,
+    guarantee_mode,
+    provider_minimum_interval,
+    set_fetch_interval,
+)
 from app.providers.serpapi_quota import NAME as SERPAPI, budget_status
 from app.resend_settings import InvalidResendKey, read_settings, save_settings, settings_status
 from app.watches import current_offers, history, owned_watch, save_watch
@@ -154,6 +162,10 @@ class WatchEdit(BaseModel):
 class ResendForm(BaseModel):
     sender: Email
     api_key: SecretStr | None = None
+
+
+class ProviderFetchInterval(BaseModel):
+    fetch_interval_hours: int | None = Field(strict=True, ge=1, le=168)
 
 
 def session_details(user, csrf):
@@ -444,6 +456,10 @@ def providers(user: Owner):
         for row in rows:
             row["available"] = row["enabled"] and row["name"] in PROVIDERS
             row["searches_today"] = available_budget(conn, row["name"])[1]
+            row["minimum_fetch_interval_hours"] = provider_minimum_interval(row["name"])
+            row["minimum_return_fetch_interval_hours"] = provider_minimum_interval(
+                row["name"], True
+            )
             if row["name"] == SERPAPI:
                 row["quota"] = budget_status(conn) if row["available"] and not row["demo"] else None
         return {
@@ -469,6 +485,18 @@ def provider_action(provider: str, action: str, user: Owner):
         if not row:
             raise error(404, "Provider not found")
         return row
+
+
+@router.put("/admin/providers/{provider}/fetch-interval")
+def configure_fetch_interval(provider: str, form: ProviderFetchInterval, user: Owner):
+    minimum = provider_minimum_interval(provider)
+    if form.fetch_interval_hours is not None and form.fetch_interval_hours < minimum:
+        raise error(422, f"This provider requires a fetch interval of at least {minimum} hours")
+    with transaction() as conn:
+        saved = set_fetch_interval(conn, provider, form.fetch_interval_hours)
+        if saved is None:
+            raise error(404, "Provider not found")
+        return saved
 
 
 @router.get("/admin/jobs")

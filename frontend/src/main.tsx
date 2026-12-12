@@ -258,26 +258,45 @@ function OperationsPage({ session }: { session: Session }) {
   const [version, setVersion] = useState(0)
   const [page, setPage] = useState(0)
   const [error, setError] = useState('')
+  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const providers = useLoad<Operations>('/admin/providers', version)
   const jobs = useLoad<Job[]>('/admin/jobs?limit=25&offset=' + page * 25, version)
-  async function act(path: string) {
+  async function act(path: string, method = 'POST', body?: unknown, success = '') {
     setError('')
+    setNote('')
     setBusy(true)
-    try { await request(path, 'POST'); setVersion(version + 1) }
+    try { await request(path, method, body); setVersion(value => value + 1); setNote(success) }
     catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
   return <><div className="page-heading"><h1>Operations</h1><button className="secondary" onClick={() => setVersion(version + 1)}>Refresh status</button></div>
     {error && <p className="error" role="alert">{error}</p>}
+    {note && <p role="status" className="muted">{note}</p>}
     <Load result={providers}>{data => <>
       <div className="metrics"><section className="panel"><span className="label">Searches today</span><strong>{data.total_today} / {data.daily_budget}</strong></section>
         <section className="panel"><span className="label">Database usage</span><strong>{(data.disk.bytes / 1048576).toFixed(1)} MiB</strong>
           <span className="muted">{data.disk.paused ? 'Ingestion paused' : data.disk.warning ? 'Approaching storage limit' : 'Within storage budget'}</span></section></div>
-      <section className="panel section"><h2>Providers</h2><div className="table-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Searches today</th><th>Last success</th><th>Last error</th><th>Action</th></tr></thead>
+      <section className="panel section"><h2>Providers</h2><div className="table-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Fetch interval</th><th>Searches today</th><th>Last success</th><th>Last error</th><th>Action</th></tr></thead>
         <tbody>{data.providers.map(provider => <tr key={provider.name}><td>{providerName(provider.name)}</td><td>{provider.paused ? 'Paused' :
           provider.circuit_until && new Date(provider.circuit_until).getTime() > Date.now() ? 'Cooling down' :
           provider.available ? provider.demo ? 'Synthetic' : 'Available' : 'Unavailable'}</td>
+          <td><form className="provider-interval" key={provider.fetch_interval_hours ?? 'auto'} onSubmit={event => {
+            event.preventDefault()
+            const value = new FormData(event.currentTarget).get('hours')
+            void act('/admin/providers/' + encodeURIComponent(provider.name) + '/fetch-interval', 'PUT',
+              { fetch_interval_hours: value ? Number(value) : null },
+              `Fetch interval saved for ${providerName(provider.name)}.`)
+          }}>
+            <label className="field"><span className="sr-only">Fetch interval in hours for {providerName(provider.name)}</span>
+              <input name="hours" type="number" min={provider.minimum_fetch_interval_hours} max={168} step={1}
+                placeholder="Auto" defaultValue={provider.fetch_interval_hours ?? ''} disabled={busy} /></label>
+            <button className="secondary" aria-label={`Save fetch interval for ${providerName(provider.name)}`} disabled={busy}>Save</button>
+          </form>
+            <span className="muted provider-interval-hint">Hours · Blank uses Auto
+              {provider.minimum_return_fetch_interval_hours > provider.minimum_fetch_interval_hours &&
+                ` · Min ${provider.minimum_fetch_interval_hours}h one-way, ${provider.minimum_return_fetch_interval_hours}h return`}</span>
+          </td>
           <td>{provider.searches_today} / {provider.daily_budget}
             {provider.quota && <div className="muted">{provider.quota.remaining} credits left · renews {localDate(provider.quota.renewal_day, session.timezone, false)}</div>}
           </td><td>{localDate(provider.last_success, session.timezone)}</td>
