@@ -113,13 +113,17 @@ def interval(departure):
     return 48 if days > 180 else 24 if days >= 90 else 12 if days >= 30 else 6 if days >= 7 else 3
 
 
-def provider_minimum_interval(provider, has_return=False):
-    return (48 if has_return else 24) if provider == SERPAPI else 1
+def provider_minimum_interval(provider):
+    return 24 if provider == SERPAPI else 1
 
 
 def provider_interval(provider, departure, has_return, fixed_hours):
-    hours = fixed_hours if fixed_hours is not None else interval(departure)
-    return max(hours, provider_minimum_interval(provider, has_return))
+    minimum = provider_minimum_interval(provider)
+    if fixed_hours is not None:
+        return max(fixed_hours, minimum)
+    if provider == SERPAPI and has_return:
+        return 48
+    return max(interval(departure), minimum)
 
 
 def set_fetch_interval(conn, provider, hours):

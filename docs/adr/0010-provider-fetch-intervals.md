@@ -1,5 +1,7 @@
 # Configure the automatic fetch interval per provider
 
+The fixed SerpApi return minimum was revised in [ADR 0011](0011-serpapi-fixed-return-cadence.md).
+
 ## Context
 
 FareRadar schedules collection according to how far away a trip is. Some providers need a fixed cadence to match their search budgets or the owner’s monitoring preferences.

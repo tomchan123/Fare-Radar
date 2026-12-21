@@ -457,9 +457,7 @@ def providers(user: Owner):
             row["available"] = row["enabled"] and row["name"] in PROVIDERS
             row["searches_today"] = available_budget(conn, row["name"])[1]
             row["minimum_fetch_interval_hours"] = provider_minimum_interval(row["name"])
-            row["minimum_return_fetch_interval_hours"] = provider_minimum_interval(
-                row["name"], True
-            )
+            row["minimum_return_fetch_interval_hours"] = row["minimum_fetch_interval_hours"]
             if row["name"] == SERPAPI:
                 row["quota"] = budget_status(conn) if row["available"] and not row["demo"] else None
         return {

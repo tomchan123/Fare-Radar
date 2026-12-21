@@ -294,8 +294,7 @@ function OperationsPage({ session }: { session: Session }) {
             <button className="secondary" aria-label={`Save fetch interval for ${providerName(provider.name)}`} disabled={busy}>Save</button>
           </form>
             <span className="muted provider-interval-hint">Hours · Blank uses Auto
-              {provider.minimum_return_fetch_interval_hours > provider.minimum_fetch_interval_hours &&
-                ` · Min ${provider.minimum_fetch_interval_hours}h one-way, ${provider.minimum_return_fetch_interval_hours}h return`}</span>
+              {provider.minimum_fetch_interval_hours > 1 && ` · Min ${provider.minimum_fetch_interval_hours}h`}</span>
           </td>
           <td>{provider.searches_today} / {provider.daily_budget}
             {provider.quota && <div className="muted">{provider.quota.remaining} credits left · renews {localDate(provider.quota.renewal_day, session.timezone, false)}</div>}

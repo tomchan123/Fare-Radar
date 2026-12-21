@@ -184,8 +184,48 @@ def test_provider_fetch_interval_is_independent_and_reschedules_existing_targets
     assert schedule()["interval_hours"] == 12
     by_name = {row["name"]: row for row in client.get(path.rstrip("/")).json()["providers"]}
     assert by_name[NAME]["fetch_interval_hours"] == 72
-    assert by_name[NAME]["minimum_return_fetch_interval_hours"] == 48
+    assert by_name[NAME]["minimum_return_fetch_interval_hours"] == 24
     assert by_name["mock"]["fetch_interval_hours"] is None
+
+
+def test_serpapi_return_target_fetches_on_saved_24_hour_schedule(client, monkeypatch):
+    from dataclasses import replace
+
+    from app import pipeline
+    from app.providers.serpapi import SerpApiProvider
+    from app.providers.serpapi_quota import NAME
+
+    monkeypatch.setattr(pipeline, "settings", replace(pipeline.settings, serpapi_fixture=True))
+    monkeypatch.delitem(pipeline.PROVIDERS, "mock")
+    monkeypatch.setitem(pipeline.PROVIDERS, NAME, SerpApiProvider(fixture=True))
+    payload = watch_payload()
+    payload["request"]["return_date"] = str(today() + timedelta(days=52))
+    create(client, payload)
+    drain()
+
+    def schedule():
+        with transaction() as conn:
+            return conn.execute(
+                "SELECT due_at, interval_hours FROM target_provider_state WHERE provider=%s",
+                (NAME,),
+            ).fetchone()
+
+    automatic = schedule()
+    assert automatic["interval_hours"] == 48
+    path = f"/api/v1/admin/providers/{NAME}/fetch-interval"
+    assert client.put(path, json={"fetch_interval_hours": 24}).status_code == 200
+    due = automatic["due_at"] - timedelta(hours=24)
+    assert schedule() == {"due_at": due, "interval_hours": 24}
+
+    monkeypatch.setattr(pipeline, "now", lambda: due - timedelta(seconds=1))
+    with transaction() as conn:
+        assert not dispatch(conn)
+    monkeypatch.setattr(pipeline, "now", lambda: due)
+    with transaction() as conn:
+        assert len(dispatch(conn)) == 1
+    upcoming = schedule()
+    assert upcoming["interval_hours"] == 24
+    assert timedelta(hours=24) <= upcoming["due_at"] - due <= timedelta(hours=24, minutes=3)
 
 
 def test_shorter_fetch_interval_preserves_existing_quota_deferral(client):
