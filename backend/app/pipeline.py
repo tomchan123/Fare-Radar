@@ -483,6 +483,13 @@ def persist_result(conn, context, target, provider, run_id, result, fetched, cur
         """,
             (result.defer_until, provider),
         )
+    if status not in SUCCESS:
+        log.info(
+            "notification_evaluation_skipped run_id=%s provider=%s search_status=%s",
+            run_id,
+            provider,
+            status,
+        )
     if status == "CACHED_RESULT":
         return None
     if status in SUCCESS:

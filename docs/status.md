@@ -2,13 +2,11 @@
 
 ## Current state
 
-FareRadar supports the built-in mock and an offline Google Flights via SerpApi fixture. Watch pages show a sortable flight table and a daily airline price chart backed by retained fare observations. The SerpApi live adapter is implemented and still needs verification with a live key.
+FareRadar supports the built-in mock, an offline Google Flights via SerpApi fixture, and a live SerpApi adapter awaiting verification with an authorized key. Watches can opt in to daily emails for fresh matching quotes. Verified fare-change alerts require complete itineraries and verified fees. The worker supports SMTP and Resend delivery.
 
 ## Latest changes
 
-Operations can save a fixed automatic fetch interval for each provider or restore Auto. Existing target schedules reflect changes, subject to provider minimums and quota deferrals. See [ADR 0010](adr/0010-provider-fetch-intervals.md).
-
-The standard `make live-update` applies database migration `0004_provider_fetch_interval`. Existing providers start on Auto. The upgrade was tested on disposable PostgreSQL. The live deployment was not exercised.
+The worker logs why searches and watches skip notification evaluation, when email is queued, and how delivery attempts end. Retry logs include the next attempt time and the relay response code when available. The logs omit recipients, credentials, message contents, and raw relay replies. The [runbook](runbook.md#missing-email) covers blank delivery history and failed relay attempts.
 
 ## Milestones
 
@@ -24,7 +22,7 @@ The standard `make live-update` applies database migration `0004_provider_fetch_
 ## Local verification
 
 - The Python unit and PostgreSQL integration suites exercise canonicalisation, flexible capacity, strict unknown baggage handling, AUD 960 → 829, duplicate evaluation, concurrent ticks and missed intervals, stale timeouts, explicit denial, Retry-After, stalled collectors before and after commit, a terminated PostgreSQL connection during persistence, outbox retry, lease recovery after a lost SMTP acknowledgement and stable Message-ID, CSRF and ownership, revisions, simulated storage limits, and sparse/chronological forecasting.
-- The fetch interval update passed 63 backend tests with disposable PostgreSQL, nine Vitest tests, the TypeScript and Vite build, and six Chrome Playwright scenarios. Verification covered migration from revision 0003, independent provider settings, existing schedules, quota deferrals, and restoring Auto after a page reload.
+- Notification diagnostics passed all 63 backend tests with disposable PostgreSQL and Ruff checks. Fixtures covered SerpApi quotes with unverified fees, cached results, Resend rate limiting and retry, acceptance, and log privacy. The affected live deployment was unavailable locally, and no external email was sent.
 - An age-encrypted custom PostgreSQL dump restored into a scratch database at Alembic revision `0002_offer_provenance`. The snapshot held three watches, eight observations and ten jobs. It had zero deliverable notifications after reconciliation. A Compose restart preserved three watches and eight observations and returned to readiness. A second restore expired one queued fixture and left zero deliverable messages. The backup tests used temporary local storage.
 - Frontend npm audit and the locked production Python dependency audit reported zero known vulnerabilities. GitHub Actions and the image scan need to run on a GitHub runner.
 

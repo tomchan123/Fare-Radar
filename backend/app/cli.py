@@ -13,7 +13,7 @@ from app.api import Email, passwords
 from app.config import secret, settings
 from app.db import transaction
 from app.domain import SearchRequest, Watch, now, today
-from app.notifications import send_once, validate_email_configuration
+from app.notifications import email_configuration, send_once, validate_email_configuration
 from app.pipeline import dispatch, guarantee_mode, queue
 from app.watches import save_watch
 
@@ -138,11 +138,13 @@ async def delivery():
 async def worker():
     try:
         validate_email_configuration()
+        transport = email_configuration()[0]
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     with transaction() as conn:
         guarantee_mode(conn)
     async with queue.open_async():
+        log.info("notification_worker_started transport=%s", transport)
         mail = asyncio.create_task(delivery())
         try:
             await asyncio.gather(

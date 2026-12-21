@@ -54,6 +54,18 @@ The Notifications page records acceptance by Resend. Failed entries show an HTTP
 
 Select **Daily price emails** when creating or editing a watch. FareRadar queues one update per watch on each day a fresh matching quote is collected, even when the fare is unchanged. The owner’s time zone determines the collection day and the watch’s quiet hours determine the earliest delivery time. An update can show a price with unverified fees or an outbound-only quote with a clear label. Verified fare-change alerts have their own rules and can also send that day.
 
+### Missing email
+
+Start with **Notifications → Delivery history**. If it is empty, check that the watch has **Daily price emails** selected and that the watch has a fresh matching result. Cached searches, stale results, and filters can leave a watch without an eligible quote. SerpApi quotes with unverified fees can trigger a daily email. Verified target and fare-change alerts require a complete itinerary and verified fees.
+
+On the live Docker host, inspect the worker logs using the same Compose project as the live wizard.
+
+```sh
+docker compose -p fareradar-real logs --since 24h worker
+```
+
+Look for `notification_worker_started` to see the transport at startup. `notification_evaluation_skipped` reports cached or failed searches, and `notification_skipped` or `verified_alert_skipped` explains why a watch did not get an alert. `notification_outbox_created` records the scheduled send time. `notification_delivery` records the relay outcome, attempt number, response code when available, and the next attempt time for retries. If delivery is `accepted` and the email is missing, check the sending provider’s delivery activity and the recipient’s spam folder.
+
 ## SerpApi live setup
 
 Use the API key from an active SerpApi Free account. FareRadar checks the account plan and available quota before searching. [SerpApi account API](https://serpapi.com/account-api) · [SerpApi pricing](https://serpapi.com/pricing)

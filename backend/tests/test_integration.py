@@ -502,7 +502,7 @@ def test_lost_smtp_ack_retries_with_stable_message_id(client, monkeypatch):
     assert len(message_ids) == 2 and len(set(message_ids)) == 1
 
 
-def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeypatch):
+def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeypatch, caplog):
     from dataclasses import replace
 
     from app import pipeline, watches
@@ -528,6 +528,8 @@ def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeyp
     payload["filters"] = {"include_airlines": ["QF", "SQ"], "maximum_stops": 0}
     payload["rules"] = {"digest": True, "target": 100000}
     watch = create(client, payload)
+    caplog.set_level("INFO", logger="app.alerts")
+    caplog.set_level("INFO", logger="app.pipeline")
     with transaction() as conn:
         assert conn.execute("SELECT request FROM search_targets").fetchone()["request"][
             "provider_filters"
@@ -551,6 +553,10 @@ def test_serpapi_fixture_flows_through_targets_queue_and_history(client, monkeyp
     assert [point["price"] for point in client.get(path + "/history").json()] == [96000, None]
     [update] = client.get("/api/v1/notifications").json()
     assert update["reasons"] == ["Daily price update"] and update["current"] == 96000
+    assert "reason=no_verified_fare" in caplog.text
+    assert "notification_outbox_created" in caplog.text
+    assert "notification_evaluation_skipped" in caplog.text
+    assert "search_status=CACHED_RESULT" in caplog.text
     with transaction() as conn:
         assert conn.execute("SELECT count(*) AS n FROM fare_observations").fetchone()["n"] == 2
         assert conn.execute("SELECT payload FROM notification_outbox").fetchone()["payload"][
@@ -644,7 +650,7 @@ def test_airport_search_requires_session_and_returns_valid_watch_codes(client):
     assert watch["request"]["request"]["departure"] == window["last_travel_date"]
 
 
-def test_resend_outbox_retries_same_message_after_rate_limit(client, monkeypatch):
+def test_resend_outbox_retries_same_message_after_rate_limit(client, monkeypatch, caplog):
     from dataclasses import replace
 
     import httpx
@@ -665,6 +671,7 @@ def test_resend_outbox_retries_same_message_after_rate_limit(client, monkeypatch
         ),
     )
     monkeypatch.setattr(notifications, "api_key", lambda: "fixture-key")
+    caplog.set_level("INFO", logger="app.notifications")
     payload = watch_payload()
     payload["rules"]["target"] = 100000
     create(client, payload)
@@ -705,6 +712,11 @@ def test_resend_outbox_retries_same_message_after_rate_limit(client, monkeypatch
         requests[0].headers["Idempotency-Key"]
     ] * 2
     assert requests[0].content == requests[1].content
+    assert "transport=resend status=retry attempt=1" in caplog.text
+    assert "response_status=429" in caplog.text
+    assert "transport=resend status=accepted attempt=2" in caplog.text
+    for private in ("fixture-key", "owner@example.test", "alerts@example.test"):
+        assert private not in caplog.text
 
 
 def test_resend_never_sends_synthetic_outbox_rows(client, monkeypatch):

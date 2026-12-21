@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -7,6 +8,8 @@ from psycopg.types.json import Jsonb
 from app.config import settings
 from app.domain import AlertRules, now
 from app.watches import current_offers
+
+log = logging.getLogger(__name__)
 
 
 def next_delivery(timestamp, rules, zone):
@@ -92,13 +95,27 @@ def evaluate_watch(conn, run, watch):
         return
     offers, states, complete = current_offers(conn, watch)
     conn.execute("UPDATE watch_state SET evaluated_run=%s WHERE watch_id=%s", (run["id"], watch_id))
-    if not any(
+    rules = AlertRules.model_validate(watch["rules"])
+    verified_rules = any(
+        (rules.target, rules.absolute_change, rules.percent_change, rules.historical_low)
+    )
+    current_search = any(
         s["latest_id"] == run["id"] and not s["stale"] and not s["indicative"] for s in states
-    ):
+    )
+    if not (verified_rules or rules.digest):
+        log.info(
+            "notification_skipped watch_id=%s run_id=%s reason=no_email_rules", watch_id, run["id"]
+        )
+    elif not current_search:
+        log.info(
+            "notification_skipped watch_id=%s run_id=%s reason=no_current_search",
+            watch_id,
+            run["id"],
+        )
+    if not current_search:
         return
     timestamp = now()
     zone = ZoneInfo(watch["timezone"])
-    rules = AlertRules.model_validate(watch["rules"])
     queue_daily_update(conn, run, watch, state, rules, offers, complete, timestamp, zone)
 
     offer = next(
@@ -113,6 +130,12 @@ def evaluate_watch(conn, run, watch):
         None,
     )
     if offer is None:
+        if verified_rules:
+            log.info(
+                "verified_alert_skipped watch_id=%s run_id=%s reason=no_verified_fare",
+                watch_id,
+                run["id"],
+            )
         return
     price = offer["price"]
     previous = state["last_price"]
@@ -158,6 +181,10 @@ def evaluate_watch(conn, run, watch):
         baseline = price
         if "Target reached" in reasons:
             armed = False
+    elif verified_rules:
+        log.info(
+            "verified_alert_skipped watch_id=%s run_id=%s reason=no_alert_due", watch_id, run["id"]
+        )
     conn.execute(
         """
         UPDATE watch_state SET last_price=%s, last_target=%s, last_provider=%s,
@@ -196,6 +223,11 @@ def queue_daily_update(conn, run, watch, state, rules, offers, complete, timesta
         default=None,
     )
     if offer is None:
+        log.info(
+            "daily_email_skipped watch_id=%s run_id=%s reason=no_fresh_matching_quote",
+            watch["id"],
+            run["id"],
+        )
         return
     queue_fare_email(
         conn,
@@ -244,7 +276,8 @@ def queue_fare_email(conn, watch, run, offer, reasons, comparison, partial, even
         "outbound_only": not offer["attributes"].get("itinerary_complete", True),
         "fees_unverified": not offer["attributes"].get("fees_complete"),
     }
-    conn.execute(
+    status = "queued" if recipient else "suppressed"
+    inserted = conn.execute(
         """
         INSERT INTO notification_outbox (alert_id,delivery_key,recipient,payload,next_retry,status)
         VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
@@ -255,9 +288,18 @@ def queue_fare_email(conn, watch, run, offer, reasons, comparison, partial, even
             recipient,
             Jsonb(payload),
             send_at,
-            "queued" if recipient else "suppressed",
+            status,
         ),
-    )
+    ).rowcount
+    if inserted:
+        log.info(
+            "notification_outbox_created watch_id=%s run_id=%s alert_id=%s status=%s send_at=%s",
+            watch["id"],
+            run["id"],
+            event["id"],
+            status,
+            send_at.isoformat(),
+        )
 
 
 def format_price(price, currency):

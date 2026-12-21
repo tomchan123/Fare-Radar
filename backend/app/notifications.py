@@ -1,3 +1,4 @@
+import logging
 import smtplib
 import ssl
 from datetime import timedelta
@@ -11,6 +12,8 @@ from app.db import transaction
 from app.domain import now
 from app.resend import ResendDeliveryError, api_key, send_resend
 from app.resend_settings import read_settings
+
+log = logging.getLogger(__name__)
 
 
 def render(row, sender):
@@ -82,19 +85,24 @@ def validate_email_configuration():
         raise ValueError("Configure RESEND_FROM and RESEND_API_KEY_FILE for Resend delivery")
 
 
-def send_once():
+def email_configuration() -> tuple[str, str, str]:
     saved = read_settings(settings.resend_settings_file) if settings.mode == "real" else None
     resend = bool(saved.key) if saved is not None else settings.email_provider == "resend"
     if resend:
         key = saved.key if saved is not None else api_key()
         sender = saved.sender if saved is not None else settings.resend_from
-        if settings.mode != "real" or not key or not sender:
-            return False
-    elif not settings.smtp_host:
+        if settings.mode == "real" and key and sender:
+            return "resend", sender, key
+    elif settings.smtp_host:
+        return "smtp", settings.smtp_sender, ""
+    return "disabled", "", ""
+
+
+def send_once():
+    transport, sender, key = email_configuration()
+    if transport == "disabled":
         return False
-    else:
-        sender = settings.smtp_sender
-    transport = "resend" if resend else "smtp"
+    resend = transport == "resend"
     token = uuid4()
     with transaction() as conn:
         conn.execute("""
@@ -130,11 +138,15 @@ def send_once():
     sender = row["payload"]["delivery_from"]
     status = "accepted"
     error = None
+    error_type = None
+    response_status = None
     retry_after = timedelta()
     if resend and row["payload"]["synthetic"]:
         status = "suppressed"
+        error_type = "synthetic_message"
     elif row["attempts"] > 5:
         status, error = "failed", "Delivery attempt limit"
+        error_type = "attempt_limit"
     else:
         try:
             if resend:
@@ -152,15 +164,20 @@ def send_once():
         except ResendDeliveryError as exc:
             status = "retry" if exc.retryable and row["attempts"] < 5 else "failed"
             error = str(exc)
+            error_type = type(exc).__name__
+            response_status = exc.http_status
             retry_after = exc.retry_after or timedelta()
         except (OSError, smtplib.SMTPException, ValueError) as exc:
             code = getattr(exc, "smtp_code", None)
             if isinstance(exc, smtplib.SMTPRecipientsRefused):
                 code = next(iter(exc.recipients.values()))[0]
             status = "failed" if row["attempts"] >= 5 or (code and code >= 500) else "retry"
-            error = type(exc).__name__ + (f" ({code})" if code else "")
+            error_type = type(exc).__name__
+            response_status = code
+            error = error_type + (f" ({code})" if code else "")
+    next_retry = now() + max(timedelta(minutes=5 ** row["attempts"]), retry_after)
     with transaction() as conn:
-        conn.execute(
+        updated = conn.execute(
             """
             UPDATE notification_outbox SET status=%s, error=%s, lease_until=NULL, lease_token=NULL,
             next_retry=%s, accepted_at=CASE WHEN %s='accepted' THEN now() ELSE NULL END
@@ -169,10 +186,26 @@ def send_once():
             (
                 status,
                 error,
-                now() + max(timedelta(minutes=5 ** row["attempts"]), retry_after),
+                next_retry,
                 status,
                 row["id"],
                 token,
             ),
+        ).rowcount
+    if updated:
+        level = logging.WARNING if status in {"retry", "failed"} else logging.INFO
+        log.log(
+            level,
+            "notification_delivery outbox_id=%s transport=%s status=%s attempt=%s "
+            "error_type=%s response_status=%s next_retry_at=%s",
+            row["id"],
+            transport,
+            status,
+            row["attempts"],
+            error_type or "none",
+            response_status if response_status is not None else "none",
+            next_retry.isoformat() if status == "retry" else "none",
         )
+    else:
+        log.warning("notification_delivery_lease_lost outbox_id=%s", row["id"])
     return True
